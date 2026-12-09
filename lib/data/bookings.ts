@@ -3,7 +3,7 @@ import { and, count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { bookings, gymClasses, type Booking } from "@/db/schema";
 import type { SessionUser } from "@/lib/auth";
-import { DomainError } from "./errors";
+import { DomainError, PG_UNIQUE_VIOLATION, pgErrorCode } from "./errors";
 import { bookingScope } from "./scopes";
 
 /**
@@ -44,6 +44,10 @@ export async function bookClass(viewer: SessionUser, classId: string): Promise<B
     }
     const [created] = await tx.insert(bookings).values({ userId: viewer.id, classId: cls.id }).returning();
     return created;
+  }).catch((error: unknown) => {
+    // Backstop: if the lock is ever bypassed, the UNIQUE constraint still yields a clean CONFLICT.
+    if (pgErrorCode(error) === PG_UNIQUE_VIOLATION) throw new DomainError("CONFLICT");
+    throw error;
   });
 }
 

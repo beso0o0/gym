@@ -49,12 +49,3 @@ export async function runAction<T>(fn: () => Promise<ActionResult<T>>): Promise<
     return fail("INTERNAL");
   }
 }
-
-/** Postgres error code (e.g. 23505 unique_violation), if any. Drizzle may wrap it in `cause`. */
-export function pgErrorCode(error: unknown): string | undefined {
-  for (let e: unknown = error, depth = 0; e && depth < 3; e = (e as { cause?: unknown }).cause, depth++) {
-    const code = (e as { code?: unknown }).code;
-    if (typeof code === "string") return code;
-  }
-  return undefined;
-}

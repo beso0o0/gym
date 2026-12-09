@@ -3,8 +3,9 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
-import { fail, ok, parseInput, pgErrorCode, runAction, type ActionResult } from "@/lib/action-result";
+import { fail, ok, parseInput, runAction, type ActionResult } from "@/lib/action-result";
 import type { SessionUser } from "@/lib/auth";
+import { PG_UNIQUE_VIOLATION, pgErrorCode } from "@/lib/data/errors";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import {
   clearSessionCookie,
@@ -38,7 +39,7 @@ export async function register(input: unknown): Promise<ActionResult<SessionUser
         .values({ email, name, passwordHash: await hashPassword(password) })
         .returning({ id: users.id, email: users.email, name: users.name, role: users.role });
     } catch (error) {
-      if (pgErrorCode(error) === "23505") return fail("EMAIL_TAKEN");
+      if (pgErrorCode(error) === PG_UNIQUE_VIOLATION) return fail("EMAIL_TAKEN");
       throw error;
     }
     await startSession(user.id);
