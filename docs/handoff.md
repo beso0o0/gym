@@ -1,7 +1,7 @@
 # Handoff
 
 ## Branch
-feat/core-schema-auth (local only, not pushed)
+feat/core-schema-auth
 
 ## Done
 - docker-compose.yml: postgres:17-alpine on 127.0.0.1:5433, redis:7-alpine on 127.0.0.1:6381, healthchecks, named volumes; init script creates `gym_test`. Both containers verified healthy.
@@ -13,11 +13,22 @@ feat/core-schema-auth (local only, not pushed)
 - 44 Vitest tests: auth, RBAC, IDOR, booking rules, concurrency, membership transitions, malformed input.
 
 ## Pending
-- Decisions in effect: uppercase roles; Postgres 17/5433, Redis 7/6381; trainers see only members booked into their own classes (no assignment table); `requireRole()` approved; pnpm + `pnpm verify` gate.
-- CI: `.github/workflows/ci.yml` sets no TEST_DATABASE_URL and points DATABASE_URL at gym_test, so `pnpm test` will fail in CI. Needs an owner decision on the CI change.
-- Security audit (3 medium): no rate limit on login/register (Redis); overlapping active memberships possible.
-- Security audit (low): trainer access never expires for old bookings; trainers see member emails; explicit roles on requireUser actions; `lower(email)` unique index; expired-session cleanup; `__Host-` cookie; future-only class startsAt; pagination.
-- Membership and booking status enum values are lowercase (as originally specified). Confirm or switch to uppercase.
+- Decisions in effect: uppercase roles, lowercase status enums (in CLAUDE.md); Postgres 17/5433, Redis 7/6381; trainers see only members booked into their own classes (no assignment table); `requireRole()` approved; pnpm + `pnpm verify` gate.
+- PR for feat/core-schema-auth awaits owner review. CI now sets TEST_DATABASE_URL (gym_test) and a different DATABASE_URL; first CI run not yet observed.
+- Follow-up branch `feat/auth-hardening` (security audit findings, not started):
+  - medium: rate limit `login` (per IP + per email) via Redis `SET NX PX` counters.
+  - medium: rate limit `register` (per IP).
+  - medium: prevent overlapping active memberships per user (partial unique index / exclusion constraint, or idempotency key).
+  - low: trainer access via old bookings never expires; limit to upcoming/recent classes (needs owner decision).
+  - low: `listClassMembers` returns member emails; return id + name only unless needed.
+  - low: use `requireRole(MEMBER, TRAINER, ADMIN)` instead of `requireUser()` in booking/membership read+cancel actions.
+  - low: `EMAIL_TAKEN` on register allows enumeration; accept or make generic.
+  - low: unique index on `lower(email)` (or citext).
+  - low: periodic cleanup of expired sessions.
+  - low: `__Host-` cookie prefix in production.
+  - low: `createClass` should require a future `startsAt`.
+  - low: paginate `listBookings` / `listMemberships`.
+  - low: split `lib/env.ts` into server-only runtime and tooling modules (optional).
 - No UI pages yet (by design for Phase 1).
 
 ## Known issues
@@ -41,4 +52,4 @@ feat/core-schema-auth (local only, not pushed)
 - [ ] Two parallel bookings for the last spot → exactly one succeeds.
 
 ## Next step
-Decide on the CI change (TEST_DATABASE_URL in ci.yml), then push feat/core-schema-auth and open a PR.
+Check the CI result on the feat/core-schema-auth PR; once merged, branch `feat/auth-hardening` from main and start with login rate limiting.
