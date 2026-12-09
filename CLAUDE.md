@@ -1,9 +1,12 @@
-# CLAUDE.md
+@AGENTS.md
+
+# Gym Management System
 
 ## Stack
-Gym Management System: Next.js 16.5 (App Router, no `src/`), TypeScript strict, Tailwind 4, pnpm, PostgreSQL via Drizzle ORM, Redis via Docker Compose, Zod. Roles: ADMIN, TRAINER, MEMBER.
-
-- Next.js 16 differs from training data: read the relevant guide in `node_modules/next/dist/docs/` before writing Next code (see `AGENTS.md`).
+- Next.js 16.5 (App Router, no `src/`), React 19, TypeScript strict, Tailwind 4, pnpm 12, Node 24. Import alias `@/*` is the repo root.
+- PostgreSQL 17 via Drizzle ORM, Redis 7 via Docker Compose, Zod. Roles: ADMIN, TRAINER, MEMBER.
+- Local services: `docker compose up -d`. Postgres on host port 5433, Redis on 6381 (127.0.0.1 only).
+- Next.js 16 differs from training data: read the relevant guide in `node_modules/next/dist/docs/` before writing Next code.
 
 ## Session start
 - Read `docs/handoff.md` if it exists. Continue from its "Next step".
@@ -11,17 +14,17 @@ Gym Management System: Next.js 16.5 (App Router, no `src/`), TypeScript strict, 
 
 ## Git
 - Work only on `feat/<short-name>` branches. One feature per branch.
-- Never commit, push, or merge to `main` (this repo's default branch is currently `master`; same rule).
+- Never commit, push, or merge to `main`. If on `main`, create a `feat/*` branch before editing.
 - Small commits, conventional messages (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
 - Do not push unless asked.
 
 ## Quality gates
-- `pnpm lint`, `pnpm typecheck`, `pnpm test` must ALL pass before a task is "done".
+- Run `pnpm verify` (lint + typecheck + test). It must pass before a task is "done".
 - A missing script is reported as MISSING, never as passed.
 - Never claim success without showing the command output.
 
 ## Authorization (RBAC)
-- Enforce server-side only, via ONE shared role helper. No ad-hoc inline role checks.
+- Enforce server-side only, via ONE shared role helper (e.g. `requireRole()`). No inline role strings.
 - If the helper does not exist yet, ask before creating it.
 - Every server action, route handler, and non-public read starts with: session check, then role check.
 - Hiding UI is not authorization.
@@ -32,17 +35,17 @@ Gym Management System: Next.js 16.5 (App Router, no `src/`), TypeScript strict, 
   - MEMBER: own records only.
   - TRAINER: assigned members only.
   - ADMIN: all.
-- Put ownership in the WHERE clause. Never fetch first and check after.
+- Put ownership in the WHERE clause or data-access layer. Never fetch first and check after.
 
 ## Validation
-- Parse ALL external input with Zod at the boundary: forms, route params, search params, route bodies, headers/cookies used in logic.
+- Parse ALL external input with Zod at the boundary: forms, route params, search params, bodies, webhooks, headers/cookies used in logic.
 - Derive types from schemas (`z.infer`). No hand-written duplicate types.
-- Whitelist fields explicitly. No mass assignment (never spread raw input into insert/update).
+- Whitelist fields explicitly. Never spread raw input into Drizzle insert/update (no mass assignment of `role`, `memberId`, etc.).
 
 ## Secrets
 - Never read aloud, log, print, or commit `.env*` values.
 - Never expose secrets via `NEXT_PUBLIC_`.
-- Validate env with Zod at startup; fail fast on invalid config.
+- Validate env with Zod at startup; fail fast. Document variable names (no values) in `.env.example`.
 
 ## Tests
 - Only high-value tests:
@@ -57,5 +60,9 @@ Gym Management System: Next.js 16.5 (App Router, no `src/`), TypeScript strict, 
 - Run the `security-audit` skill before declaring a feature branch ready.
 
 ## When unsure
-- Ask. Do not invent schema, env vars, or APIs.
+- Ask. Do not invent schema, env vars, scripts, or APIs.
 - If a change outside the task's scope seems necessary, stop and explain instead of doing it.
+
+## Pointers
+- Detailed rules live in `.claude/rules/`, loaded by `paths:` glob.
+- If new DB, action, route, or Redis code falls outside the globs, update them in the same change.
