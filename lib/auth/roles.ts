@@ -1,0 +1,16 @@
+import type { Role, User } from "@/db/schema";
+
+/** The user shape exposed to the app. Never includes the password hash. */
+export type SessionUser = Pick<User, "id" | "email" | "name" | "role">;
+
+export class AuthError extends Error {
+  constructor(readonly code: "UNAUTHENTICATED" | "FORBIDDEN") {
+    super(code);
+    this.name = "AuthError";
+  }
+}
+
+/** The single place role values are compared. */
+export function hasRole(user: SessionUser, ...roles: readonly Role[]): boolean {
+  return roles.includes(user.role);
+}

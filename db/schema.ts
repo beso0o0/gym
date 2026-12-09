@@ -99,6 +99,8 @@ export const bookings = pgTable(
 
 export const ROLES = roleEnum.enumValues;
 export type Role = (typeof ROLES)[number];
+/** Use these constants instead of role string literals. */
+export const ROLE = Object.fromEntries(ROLES.map((r) => [r, r])) as { readonly [K in Role]: K };
 export type User = typeof users.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
