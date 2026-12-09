@@ -44,7 +44,9 @@ jobs:
 
     env:
       # Throwaway CI-only credentials for the service containers above. Not secrets.
-      DATABASE_URL: postgresql://gym:gym@localhost:5432/gym_test
+      # App DB URL must differ from TEST_DATABASE_URL; tests never connect to it.
+      DATABASE_URL: postgresql://gym:gym@localhost:5432/gym_app
+      TEST_DATABASE_URL: postgresql://gym:gym@localhost:5432/gym_test
       REDIS_URL: redis://localhost:6379
       NEXT_TELEMETRY_DISABLED: 1
 

@@ -1,42 +1,55 @@
 # Handoff
 
 ## Branch
-feat/project-guardrails
+feat/core-schema-auth
 
 ## Done
-- Path-scoped rules in `.claude/rules/`: database, server-actions, route-handlers, auth, redis, env, tests.
-- Main-branch protection hook: `.claude/hooks/protect-main.mjs`, registered in `.claude/settings.json` (PreToolUse).
-  Blocks edits / commit / merge / rebase / cherry-pick / revert / am / reset --hard on main, pushes to main, and all force pushes. Exits 2.
-  Verified this session: 24/24 scripted cases pass; live on Windows, an Edit and `git commit --allow-empty` on main were both blocked.
-- `.gitignore`: `!.env.example` so the example file can be committed (`.env`, `.env.local` still ignored, checked with `git check-ignore`).
+- docker-compose.yml: postgres:17-alpine on 127.0.0.1:5433, redis:7-alpine on 127.0.0.1:6381, healthchecks, named volumes; init script creates `gym_test`. Both containers verified healthy.
+- Drizzle schema + migration `drizzle/0000_init.sql` (users, sessions, memberships, gym_classes, bookings), applied with `pnpm db:migrate`. Scripts: db:generate, db:migrate, db:studio.
+- `lib/env.ts`: Zod env, fails fast; tests refuse to run if TEST_DATABASE_URL equals DATABASE_URL.
+- Session auth (`lib/auth`): argon2id, 32-byte token with only its SHA-256 hash stored, hardened 30-day cookie, rotation on login, logout deletes the row, expired sessions rejected and deleted. `getCurrentUser`, `requireUser`, `requireRole`, `hasRole` (single role check).
+- Server actions in `lib/actions/` (auth, classes, bookings, memberships) with Zod strictObject input; row scopes in WHERE (`lib/data/scopes.ts`); out of scope means NOT_FOUND.
+- Booking: class-row FOR UPDATE lock plus UNIQUE (user_id, class_id) backstop. Mutation-tested: removing the scope or the lock makes tests fail.
+- 44 Vitest tests: auth, RBAC, IDOR, booking rules, concurrency, membership transitions, malformed input.
 
 ## Pending
-- Owner merges `feat/project-guardrails` and `feat/ci` into main via GitHub PRs.
-- Phase 1 (`feat/core-schema-auth`, cut from updated main): docker-compose, `.env.example`, Drizzle schema + migrations, session auth, RBAC/IDOR, Vitest tests.
-- Phase 1 decisions (approved by owner):
-  - Postgres 17 on 5433, Redis 7 on 6381, both bound to 127.0.0.1 (per CLAUDE.md).
-  - Role enum values uppercase: ADMIN, TRAINER, MEMBER.
-  - Trainer data access: a trainer sees only members booked into the trainer's own classes. No assignment table yet.
-  - `requireRole()` creation approved.
-  - pnpm everywhere; `pnpm verify` is the gate.
-- Recommended: enable GitHub branch protection on main (the hook is a pattern-based guardrail only).
+- Decisions in effect: uppercase roles, lowercase status enums (in CLAUDE.md); Postgres 17/5433, Redis 7/6381; trainers see only members booked into their own classes (no assignment table); `requireRole()` approved; pnpm + `pnpm verify` gate.
+- PR for feat/core-schema-auth awaits owner review. CI now sets TEST_DATABASE_URL (gym_test) and a different DATABASE_URL; first CI run not yet observed.
+- Follow-up branch `feat/auth-hardening` (security audit findings, not started):
+  - medium: rate limit `login` (per IP + per email) via Redis `SET NX PX` counters.
+  - medium: rate limit `register` (per IP).
+  - medium: prevent overlapping active memberships per user (partial unique index / exclusion constraint, or idempotency key).
+  - low: trainer access via old bookings never expires; limit to upcoming/recent classes (needs owner decision).
+  - low: `listClassMembers` returns member emails; return id + name only unless needed.
+  - low: use `requireRole(MEMBER, TRAINER, ADMIN)` instead of `requireUser()` in booking/membership read+cancel actions.
+  - low: `EMAIL_TAKEN` on register allows enumeration; accept or make generic.
+  - low: unique index on `lower(email)` (or citext).
+  - low: periodic cleanup of expired sessions.
+  - low: `__Host-` cookie prefix in production.
+  - low: `createClass` should require a future `startsAt`.
+  - low: paginate `listBookings` / `listMemberships`.
+  - low: split `lib/env.ts` into server-only runtime and tooling modules (optional).
+- No UI pages yet (by design for Phase 1).
 
 ## Known issues
-- `typecheck` and `test` scripts exist only on `feat/ci`, so `pnpm verify` fails on this branch until that is merged.
-- Hook limitation: branch is read from the tool's cwd, so `git -C <other-repo> commit` is not caught. If the hook file is missing (e.g. a branch without it), node errors and the call is allowed.
-- Node is v25.2.1 locally; CLAUDE.md says 24. Owner chose to leave it.
+- Vite warns "ESM syntax in a file loaded as CommonJS" for vitest.config.ts (package.json has no `"type": "module"`). Warning only.
+- vitest@5.1.2 declares engines ^22.12 || ^24 || >=26; local Node is 25.2.1 (owner chose to keep it). Tests pass.
+- `pnpm-workspace.yaml` allows the esbuild build script (needed by drizzle-kit under pnpm 12).
+- Postgres init script runs only on first volume creation. If `gym_test` is missing, recreate the volume or create it manually.
 
 ## Quality gates
 - pnpm lint: pass
-- pnpm typecheck: MISSING
-- pnpm test: MISSING
+- pnpm typecheck: pass
+- pnpm test: pass (5 files, 44 tests)
 
 ## Manual test checklist
-- [ ] On main, ask Claude to edit any file → blocked with `[protect-main] BLOCKED`.
-- [ ] On main, ask Claude to run `git commit --allow-empty -m test` → blocked.
-- [ ] On a feat/* branch, ask Claude to push with `--force` → blocked; a normal push → allowed.
-- [ ] On a feat/* branch, ask Claude to run `git push origin main` → blocked.
-- [ ] Open a file under `db/` (once it exists) → `database.md` rule is loaded.
+- [ ] `docker compose up -d --wait` → both containers healthy; `pnpm db:migrate` applies cleanly.
+- [ ] Register, login, logout as MEMBER: cookie is HttpOnly/Lax/Path=/; logout removes the session row.
+- [ ] MEMBER calls createClass / deleteClass / createMembership directly → FORBIDDEN, nothing written.
+- [ ] MEMBER A calls getBooking / cancelBooking / getMembership with B's ID → NOT_FOUND, B's rows unchanged.
+- [ ] TRAINER lists members of another trainer's class → NOT_FOUND.
+- [ ] Malformed or extra fields (e.g. `role`, `userId`) → INVALID_INPUT, nothing written.
+- [ ] Two parallel bookings for the last spot → exactly one succeeds.
 
 ## Next step
-After both PRs are merged: `git checkout main && git pull`, then `git checkout -b feat/core-schema-auth` and start Phase 1 with docker-compose.yml.
+Check the CI result on the feat/core-schema-auth PR; once merged, branch `feat/auth-hardening` from main and start with login rate limiting.

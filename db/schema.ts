@@ -1,0 +1,108 @@
+import { sql } from "drizzle-orm";
+import {
+  check,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const roleEnum = pgEnum("role", ["ADMIN", "TRAINER", "MEMBER"]);
+export const membershipStatusEnum = pgEnum("membership_status", ["active", "expired", "cancelled"]);
+export const bookingStatusEnum = pgEnum("booking_status", ["booked", "cancelled"]);
+
+export const users = pgTable("users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  email: text("email").notNull().unique(), // stored lowercased (normalised by Zod at the boundary)
+  passwordHash: text("password_hash").notNull(),
+  name: text("name").notNull(),
+  role: roleEnum("role").notNull().default("MEMBER"),
+  createdAt: createdAt(),
+});
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // The UNIQUE constraint creates the B-tree index used for lookups by token hash.
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sessions_user_id_idx").on(t.userId)],
+);
+
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    plan: text("plan").notNull(),
+    status: membershipStatusEnum("status").notNull().default("active"),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index("memberships_user_id_status_idx").on(t.userId, t.status),
+    check("memberships_ends_after_starts", sql`${t.endsAt} > ${t.startsAt}`),
+  ],
+);
+
+export const gymClasses = pgTable(
+  "gym_classes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    trainerId: uuid("trainer_id")
+      .notNull()
+      .references(() => users.id),
+    title: text("title").notNull(),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    capacity: integer("capacity").notNull(),
+  },
+  (t) => [
+    index("gym_classes_starts_at_idx").on(t.startsAt),
+    index("gym_classes_trainer_id_idx").on(t.trainerId),
+    check("gym_classes_capacity_positive", sql`${t.capacity} > 0`),
+  ],
+);
+
+export const bookings = pgTable(
+  "bookings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    classId: uuid("class_id")
+      .notNull()
+      .references(() => gymClasses.id, { onDelete: "cascade" }),
+    status: bookingStatusEnum("status").notNull().default("booked"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // Leading column user_id makes this unique index serve lookups by user_id too.
+    unique("bookings_user_id_class_id_unique").on(t.userId, t.classId),
+    index("bookings_class_id_idx").on(t.classId),
+  ],
+);
+
+export const ROLES = roleEnum.enumValues;
+export type Role = (typeof ROLES)[number];
+/** Use these constants instead of role string literals. */
+export const ROLE = Object.fromEntries(ROLES.map((r) => [r, r])) as { readonly [K in Role]: K };
+export type User = typeof users.$inferSelect;
+export type Session = typeof sessions.$inferSelect;
+export type Membership = typeof memberships.$inferSelect;
+export type GymClass = typeof gymClasses.$inferSelect;
+export type Booking = typeof bookings.$inferSelect;
