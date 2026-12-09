@@ -1,0 +1,12 @@
+import "./lib/load-dotenv"; // must stay first: populates process.env before lib/env parses it
+import { defineConfig } from "drizzle-kit";
+import { env } from "./lib/env";
+
+export default defineConfig({
+  schema: "./db/schema.ts",
+  out: "./drizzle",
+  dialect: "postgresql",
+  dbCredentials: { url: env.DATABASE_URL },
+  strict: true,
+  verbose: true,
+});
