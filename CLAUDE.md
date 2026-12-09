@@ -8,6 +8,9 @@
 - Local services: `docker compose up -d`. Postgres on host port 5433, Redis on 6381 (127.0.0.1 only).
 - Next.js 16 differs from training data: read the relevant guide in `node_modules/next/dist/docs/` before writing Next code.
 
+## Conventions
+- Roles are uppercase; status enums are lowercase.
+
 ## Session start
 - Read `docs/handoff.md` if it exists. Continue from its "Next step".
 - Run `git status` and `git branch --show-current` before any edit.
