@@ -17,7 +17,9 @@
 
 ## Git
 - Work only on `feat/<short-name>` branches. One feature per branch.
-- Never commit, push, or merge to `main`. If on `main`, create a `feat/*` branch before editing.
+- Feature branches start from `develop` and open a PR into `develop`.
+- `develop` is the default branch. When CI passes on a push to `develop`, `.github/workflows/promote.yml` opens a PR `develop` → `main` and enables auto-merge (merge commit).
+- Never commit to, merge into, or push to `main` or `develop` directly. If on either, create a `feat/*` branch before editing.
 - Small commits, conventional messages (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`).
 - Do not push unless asked.
 

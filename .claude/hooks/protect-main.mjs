@@ -1,8 +1,8 @@
-// PreToolUse hook: protects the main branch.
+// PreToolUse hook: protects the main and develop branches.
 // Blocks (exit 2, reason on stderr):
-//   - file edits while on main/master
-//   - git commit/merge/rebase/cherry-pick/revert/am/reset --hard while on main/master
-//   - any git push that targets main/master, or any push while on main/master
+//   - file edits while on main/master/develop
+//   - git commit/merge/rebase/cherry-pick/revert/am/reset --hard while on main/master/develop
+//   - any git push that targets main/master/develop, or any push while on one of them
 //   - any force push (-f, --force, --force-with-lease, --force-if-includes, +refspec)
 // Pattern-based guardrail only. Real enforcement is GitHub branch protection.
 // On any internal error it allows the call (exit 0) so a broken hook never bricks the session.
@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
-const PROTECTED = new Set(["main", "master"]);
+const PROTECTED = new Set(["main", "master", "develop"]);
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 const HISTORY_CMDS = new Set(["commit", "merge", "rebase", "cherry-pick", "revert", "am"]);
@@ -45,7 +45,8 @@ function currentBranch(cwd) {
 }
 
 const isProtectedRef = (t) =>
-  /^(?:refs\/heads\/)?(?:main|master)$/.test(t) || /:(?:refs\/heads\/)?(?:main|master)$/.test(t);
+  /^(?:refs\/heads\/)?(?:main|master|develop)$/.test(t) ||
+  /:(?:refs\/heads\/)?(?:main|master|develop)$/.test(t);
 
 const isForceFlag = (t) =>
   /^(?:-f|--force|--force-with-lease(?:=.*)?|--force-if-includes|--mirror)$/.test(t) ||
@@ -67,8 +68,8 @@ function checkShell(command, cwd) {
 
     if (sub === "push") {
       if (args.some(isForceFlag)) block("force push is not allowed.");
-      if (args.includes("--all")) block("`git push --all` would push main.");
-      if (args.some(isProtectedRef)) block("pushing to main/master is not allowed. Open a PR from a feat/* branch.");
+      if (args.includes("--all")) block("`git push --all` would push protected branches.");
+      if (args.some(isProtectedRef)) block("pushing to main/master/develop is not allowed. Open a PR from a feat/* branch into develop.");
       if (onProtected) block(`push while on '${branch}' is not allowed.`);
     }
     if (onProtected && HISTORY_CMDS.has(sub)) {
