@@ -27,7 +27,13 @@ export async function createClass(viewer: SessionUser, input: CreateClassInput):
 
   const [created] = await db
     .insert(gymClasses)
-    .values({ trainerId, title: input.title, startsAt: input.startsAt, capacity: input.capacity })
+    .values({
+      trainerId,
+      title: input.title,
+      startsAt: input.startsAt,
+      endsAt: input.endsAt,
+      capacity: input.capacity,
+    })
     .returning();
   return created;
 }

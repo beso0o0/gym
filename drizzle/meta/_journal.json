@@ -8,6 +8,27 @@
       "when": 1796850374325,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796863591999,
+      "tag": "0001_class_status_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796863603494,
+      "tag": "0002_backfill_class_ends_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796863619425,
+      "tag": "0003_class_ends_at_not_null",
+      "breakpoints": true
     }
   ]
 }

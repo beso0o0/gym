@@ -32,24 +32,50 @@ export function as<T>(jar: CookieJar, fn: () => Promise<T>): Promise<T> {
 
 export const anonymous = () => new CookieJar();
 
-export async function makeClass(trainerId: string, opts: { capacity?: number; startsAt?: Date } = {}) {
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+export async function makeClass(
+  trainerId: string,
+  opts: { capacity?: number; startsAt?: Date; status?: "scheduled" | "cancelled" } = {},
+) {
+  const startsAt = opts.startsAt ?? new Date(Date.now() + DAY);
   const [cls] = await db
     .insert(gymClasses)
     .values({
       trainerId,
       title: "Spin",
       capacity: opts.capacity ?? 10,
-      startsAt: opts.startsAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000),
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + HOUR),
+      status: opts.status ?? "scheduled",
     })
     .returning();
   return cls;
 }
 
-export async function makeMembership(userId: string) {
-  const startsAt = new Date();
+/** Defaults: active, started an hour ago, 30 days long (covers classes in the next few weeks). */
+export async function makeMembership(
+  userId: string,
+  opts: { status?: "active" | "expired" | "cancelled"; startsAt?: Date; endsAt?: Date } = {},
+) {
+  const startsAt = opts.startsAt ?? new Date(Date.now() - HOUR);
   const [m] = await db
     .insert(memberships)
-    .values({ userId, plan: "monthly", startsAt, endsAt: new Date(startsAt.getTime() + 30 * 86_400_000) })
+    .values({
+      userId,
+      plan: "monthly",
+      status: opts.status ?? "active",
+      startsAt,
+      endsAt: opts.endsAt ?? new Date(startsAt.getTime() + 30 * DAY),
+    })
     .returning();
   return m;
+}
+
+/** A MEMBER with an active membership, signed in. */
+export async function memberWithPlan(name = "member") {
+  const user = await makeUser("MEMBER", name);
+  await makeMembership(user.id);
+  return { user, jar: await signedInAs(user) };
 }

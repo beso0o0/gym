@@ -1,0 +1,2 @@
+ALTER TABLE "gym_classes" ALTER COLUMN "ends_at" SET NOT NULL;--> statement-breakpoint
+ALTER TABLE "gym_classes" ADD CONSTRAINT "gym_classes_ends_after_starts" CHECK ("gym_classes"."ends_at" > "gym_classes"."starts_at");
