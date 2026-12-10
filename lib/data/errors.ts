@@ -1,4 +1,12 @@
-export type DomainErrorCode = "NOT_FOUND" | "CONFLICT" | "CLASS_FULL" | "INVALID_STATE";
+export const DOMAIN_ERROR_CODES = [
+  "NOT_FOUND",
+  "CONFLICT",
+  "CLASS_FULL",
+  "INVALID_STATE",
+  "MEMBERSHIP_REQUIRED",
+  "CANCELLATION_CLOSED",
+] as const;
+export type DomainErrorCode = (typeof DOMAIN_ERROR_CODES)[number];
 
 /** Thrown by the data layer. "Not found" also covers "exists but not yours". */
 export class DomainError extends Error {

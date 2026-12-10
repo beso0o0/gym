@@ -4,15 +4,16 @@ import { ROLE, type Booking } from "@/db/schema";
 import { ok, parseInput, runAction, type ActionResult } from "@/lib/action-result";
 import { requireRole, requireUser } from "@/lib/auth";
 import * as bookings from "@/lib/data/bookings";
-import { bookingIdSchema, classIdSchema } from "@/lib/validation";
+import { bookClassSchema, bookingIdSchema } from "@/lib/validation";
 
+/** MEMBER only. Input: { classId, idempotencyKey }. Retrying with the same key replays the first outcome. */
 export async function bookClass(input: unknown): Promise<ActionResult<Booking>> {
   return runAction(async () => {
     const viewer = await requireRole(ROLE.MEMBER);
-    const parsed = parseInput(classIdSchema, input);
+    const parsed = parseInput(bookClassSchema, input);
     if (!parsed.ok) return parsed.result;
 
-    return ok(await bookings.bookClass(viewer, parsed.data.classId));
+    return ok(await bookings.bookClass(viewer, parsed.data));
   });
 }
 
@@ -34,6 +35,7 @@ export async function listBookings(): Promise<ActionResult<Booking[]>> {
   });
 }
 
+/** Scoped like getBooking. Members only before the cutoff. Already cancelled -> ok (idempotent). */
 export async function cancelBooking(input: unknown): Promise<ActionResult<Booking>> {
   return runAction(async () => {
     const viewer = await requireUser();

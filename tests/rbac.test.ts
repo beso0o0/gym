@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { db } from "@/db";
 import { gymClasses, memberships } from "@/db/schema";
@@ -7,6 +8,7 @@ import { cancelMembership, createMembership } from "@/lib/actions/memberships";
 import { anonymous, as, makeClass, makeMembership, makeUser, signedInAs } from "./helpers";
 
 const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString();
+const tomorrowEnd = () => new Date(Date.now() + 86_400_000 + 3_600_000).toISOString();
 
 describe("RBAC: forbidden roles", () => {
   it("a member cannot call trainer/admin actions, and nothing is written", async () => {
@@ -16,7 +18,7 @@ describe("RBAC: forbidden roles", () => {
     const jar = await signedInAs(member);
 
     const results = await as(jar, async () => [
-      await createClass({ title: "Hack", startsAt: tomorrow(), capacity: 5 }),
+      await createClass({ title: "Hack", startsAt: tomorrow(), endsAt: tomorrowEnd(), capacity: 5 }),
       await deleteClass({ classId: cls.id }),
       await listClassMembers({ classId: cls.id }),
       await createMembership({ userId: member.id, plan: "free", startsAt: "2026-01-01", endsAt: "2027-01-01" }),
@@ -39,7 +41,7 @@ describe("RBAC: forbidden roles", () => {
         createMembership({ userId: member.id, plan: "x", startsAt: "2026-01-01", endsAt: "2027-01-01" }),
       ),
     ).toEqual({ ok: false, error: "FORBIDDEN" });
-    expect(await as(jar, () => bookClass({ classId: cls.id }))).toEqual({ ok: false, error: "FORBIDDEN" });
+    expect(await as(jar, () => bookClass({ classId: cls.id, idempotencyKey: randomUUID() }))).toEqual({ ok: false, error: "FORBIDDEN" });
     expect(await as(jar, () => cancelMembership({ membershipId: m.id }))).toEqual({ ok: false, error: "FORBIDDEN" });
   });
 
@@ -47,7 +49,7 @@ describe("RBAC: forbidden roles", () => {
     const trainer = await makeUser("TRAINER");
     const cls = await makeClass(trainer.id);
     const jar = anonymous();
-    expect(await as(jar, () => bookClass({ classId: cls.id }))).toEqual({ ok: false, error: "UNAUTHENTICATED" });
+    expect(await as(jar, () => bookClass({ classId: cls.id, idempotencyKey: randomUUID() }))).toEqual({ ok: false, error: "UNAUTHENTICATED" });
     expect(await as(jar, () => deleteClass({ classId: cls.id }))).toEqual({ ok: false, error: "UNAUTHENTICATED" });
   });
 
@@ -64,11 +66,11 @@ describe("RBAC: trainers manage only their own classes; admins manage all", () =
     const t2 = await makeUser("TRAINER");
     const jar = await signedInAs(t1);
 
-    const own = await as(jar, () => createClass({ title: "Yoga", startsAt: tomorrow(), capacity: 5 }));
+    const own = await as(jar, () => createClass({ title: "Yoga", startsAt: tomorrow(), endsAt: tomorrowEnd(), capacity: 5 }));
     expect(own).toMatchObject({ ok: true, data: { trainerId: t1.id } });
 
     const forOther = await as(jar, () =>
-      createClass({ title: "Yoga", startsAt: tomorrow(), capacity: 5, trainerId: t2.id }),
+      createClass({ title: "Yoga", startsAt: tomorrow(), endsAt: tomorrowEnd(), capacity: 5, trainerId: t2.id }),
     );
     expect(forOther).toMatchObject({ ok: false, error: "INVALID_INPUT" });
     expect(await db.select().from(gymClasses)).toHaveLength(1);
@@ -93,11 +95,11 @@ describe("RBAC: trainers manage only their own classes; admins manage all", () =
 
     expect(await as(jar, () => deleteClass({ classId: cls.id }))).toEqual({ ok: true, data: null });
     expect(
-      await as(jar, () => createClass({ title: "HIIT", startsAt: tomorrow(), capacity: 3, trainerId: trainer.id })),
+      await as(jar, () => createClass({ title: "HIIT", startsAt: tomorrow(), endsAt: tomorrowEnd(), capacity: 3, trainerId: trainer.id })),
     ).toMatchObject({ ok: true, data: { trainerId: trainer.id } });
     // An admin cannot make a non-trainer the class owner.
     expect(
-      await as(jar, () => createClass({ title: "HIIT", startsAt: tomorrow(), capacity: 3, trainerId: member.id })),
+      await as(jar, () => createClass({ title: "HIIT", startsAt: tomorrow(), endsAt: tomorrowEnd(), capacity: 3, trainerId: member.id })),
     ).toEqual({ ok: false, error: "NOT_FOUND" });
   });
 });

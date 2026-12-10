@@ -3,7 +3,7 @@ import { afterAll, beforeEach } from "vitest";
 import { pgClient } from "@/db";
 
 beforeEach(async () => {
-  await pgClient`TRUNCATE bookings, gym_classes, memberships, sessions, users RESTART IDENTITY CASCADE`;
+  await pgClient`TRUNCATE idempotency_keys, bookings, gym_classes, memberships, sessions, users RESTART IDENTITY CASCADE`;
 });
 
 afterAll(async () => {
