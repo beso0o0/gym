@@ -1,0 +1,70 @@
+name: Promote
+
+# After CI passes on a push to develop, open (or reuse) a PR develop -> main and enable auto-merge.
+# The PR is created with a GitHub App token, not GITHUB_TOKEN: PRs opened by GITHUB_TOKEN get
+# pull_request runs held for manual approval, which would stall the required check.
+# Nothing here pushes to main; main only changes when the PR auto-merges after its checks pass.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [develop]
+
+permissions: {}
+
+concurrency:
+  group: promote-develop
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: promote develop to main
+    if: >-
+      github.event.workflow_run.head_branch == 'develop' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.PROMOTE_APP_ID }}
+          private-key: ${{ secrets.PROMOTE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open PR and enable auto-merge
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+
+          ahead=$(gh api "repos/$REPO/compare/main...develop" --jq '.ahead_by')
+          if [ "$ahead" -eq 0 ]; then
+            echo "develop has no commits ahead of main; nothing to promote."
+            exit 0
+          fi
+
+          pr=$(gh api "repos/$REPO/pulls?state=open&base=main&head=$OWNER:develop" --jq '.[0].number // empty')
+          if [ -z "$pr" ]; then
+            pr=$(gh api "repos/$REPO/pulls" \
+              -f base=main -f head=develop \
+              -f title="Promote develop to main" \
+              -f body="Automated promotion: CI passed on develop at $CI_SHA." \
+              --jq '.number')
+            echo "Opened PR #$pr ($ahead commits ahead)."
+          else
+            echo "PR #$pr is already open."
+          fi
+
+          # Merges once the required checks pass on the PR head (merge commit, not squash).
+          gh pr merge "$pr" --repo "$REPO" --auto --merge
