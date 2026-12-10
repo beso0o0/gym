@@ -1,11 +1,76 @@
 import "server-only";
-import { and, eq } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { bookings, gymClasses, ROLE, users, type GymClass } from "@/db/schema";
+import { bookings, gymClasses, ROLE, users, type Booking, type GymClass } from "@/db/schema";
 import { hasRole, type SessionUser } from "@/lib/auth";
 import type { CreateClassInput } from "@/lib/validation";
 import { DomainError } from "./errors";
 import { classScope } from "./scopes";
+
+export type UpcomingClassItem = {
+  id: GymClass["id"];
+  title: GymClass["title"];
+  startsAt: GymClass["startsAt"];
+  endsAt: GymClass["endsAt"];
+  capacity: GymClass["capacity"];
+  trainerName: string;
+  bookedCount: number;
+  viewerBookingId: Booking["id"] | null;
+  viewerBookingStatus: Booking["status"] | null;
+};
+
+/**
+ * Upcoming scheduled classes with trainer name, booked count, and the caller's own booking status.
+ * Classes are shared schedule data (not owned), so any signed-in user may list them.
+ * Never returns trainer IDs, emails, or other members' IDs.
+ */
+export async function listUpcomingClasses(viewer: SessionUser): Promise<UpcomingClassItem[]> {
+  const rows = await db
+    .select({
+      id: gymClasses.id,
+      title: gymClasses.title,
+      startsAt: gymClasses.startsAt,
+      endsAt: gymClasses.endsAt,
+      capacity: gymClasses.capacity,
+      trainerName: users.name,
+      bookedCount: count(bookings.id),
+    })
+    .from(gymClasses)
+    .innerJoin(users, eq(gymClasses.trainerId, users.id))
+    .leftJoin(bookings, and(eq(bookings.classId, gymClasses.id), eq(bookings.status, "booked")))
+    .where(and(eq(gymClasses.status, "scheduled"), gt(gymClasses.startsAt, new Date())))
+    .groupBy(gymClasses.id, users.name)
+    .orderBy(asc(gymClasses.startsAt));
+
+  if (rows.length === 0) return [];
+
+  const ownBookings = await db
+    .select({
+      id: bookings.id,
+      classId: bookings.classId,
+      status: bookings.status,
+    })
+    .from(bookings)
+    .where(
+      and(
+        eq(bookings.userId, viewer.id),
+        inArray(
+          bookings.classId,
+          rows.map((r) => r.id),
+        ),
+      ),
+    );
+  const byClass = new Map(ownBookings.map((b) => [b.classId, b]));
+
+  return rows.map((row) => {
+    const mine = byClass.get(row.id);
+    return {
+      ...row,
+      viewerBookingId: mine?.id ?? null,
+      viewerBookingStatus: mine?.status ?? null,
+    };
+  });
+}
 
 /** Caller must have checked role TRAINER or ADMIN. */
 export async function createClass(viewer: SessionUser, input: CreateClassInput): Promise<GymClass> {
