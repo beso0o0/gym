@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { db } from "@/db";
@@ -12,12 +13,14 @@ async function twoMembersWithBookings() {
   const a = await makeUser("MEMBER", "a");
   const b = await makeUser("MEMBER", "b");
   const cls = await makeClass(trainer.id);
+  const mA = await makeMembership(a.id);
+  const mB = await makeMembership(b.id);
   const jarA = await signedInAs(a);
   const jarB = await signedInAs(b);
-  const bookingA = await as(jarA, () => bookClass({ classId: cls.id }));
-  const bookingB = await as(jarB, () => bookClass({ classId: cls.id }));
+  const bookingA = await as(jarA, () => bookClass({ classId: cls.id, idempotencyKey: randomUUID() }));
+  const bookingB = await as(jarB, () => bookClass({ classId: cls.id, idempotencyKey: randomUUID() }));
   if (!bookingA.ok || !bookingB.ok) throw new Error("setup failed");
-  return { trainer, a, b, cls, jarA, jarB, bookingA: bookingA.data, bookingB: bookingB.data };
+  return { trainer, a, b, cls, jarA, jarB, mA, mB, bookingA: bookingA.data, bookingB: bookingB.data };
 }
 
 describe("IDOR: bookings", () => {
@@ -68,10 +71,8 @@ describe("IDOR: memberships", () => {
   });
 
   it("a trainer sees memberships only of members booked into their own classes", async () => {
-    const { trainer, a, b, jarB, bookingB } = await twoMembersWithBookings();
+    const { trainer, mA, mB, jarB, bookingB } = await twoMembersWithBookings();
     const stranger = await makeUser("MEMBER", "stranger");
-    const mA = await makeMembership(a.id);
-    const mB = await makeMembership(b.id);
     const mStranger = await makeMembership(stranger.id);
     const jarT = await signedInAs(trainer);
 
