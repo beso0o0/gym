@@ -1,17 +1,24 @@
 import "../lib/load-dotenv"; // must stay first: populates process.env before lib/env parses it
-import { and, eq } from "drizzle-orm";
+import { and, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "../db/schema";
 import { hashPassword } from "../lib/auth/password";
 import { env } from "../lib/env";
+import { cairoWallTime } from "../lib/ui/dates";
+import { assertSeedTarget } from "./seed-guard";
 
 /**
- * Dev-only seed script. Documented dev password for all seeded local accounts:
- *   GymDevPass123!
- * Refuses to run in production or against any non-local DATABASE_URL host.
+ * Dev-only seed. Safe to run any number of times: it brings the demo data back to a known state.
+ *   - Users: created once (never overwritten).
+ *   - Nour's membership, the 8 classes and the 4 bookings: reset on every run, so the schedule is
+ *     always in the future and cancelled/extra bookings from click-through testing are cleared.
+ *   - It only ever touches rows with the fixed seed ids below (and bookings of the seeded members
+ *     on the seeded classes). Anything else in the database is left alone.
+ * Refuses NODE_ENV=production, any non-local DATABASE_URL host, and the test database.
+ * Documented local-only password for every seeded account: GymDevPass123!
  */
-export const DEV_SEED_PASSWORD = "GymDevPass123!";
+const DEV_SEED_PASSWORD = "GymDevPass123!";
 
 const SEED_IDS = {
   admin: "10000000-0000-4000-8000-000000000001",
@@ -34,205 +41,110 @@ const SEED_IDS = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_MS = 60 * 1000;
 
-function cairoLocalTime(daysFromToday: number, hour: number, minute: number): Date {
-  const cairoToday = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Cairo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(Date.now() + daysFromToday * DAY_MS));
-
-  // Africa/Cairo is UTC+2 in winter / UTC+3 in summer; adjust from UTC guess using the formatted Cairo hour.
-  const guess = new Date(`${cairoToday}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00Z`);
-  const cairoHour = Number(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "Africa/Cairo",
-      hour: "2-digit",
-      hourCycle: "h23",
-    }).format(guess),
-  );
-  let diffHours = cairoHour - hour;
-  if (diffHours < -12) diffHours += 24;
-  if (diffHours > 12) diffHours -= 24;
-  return new Date(guess.getTime() - diffHours * 60 * MIN_MS);
-}
-
-function assertLocalSeedEnvironment() {
-  if (env.NODE_ENV === "production") {
-    throw new Error("Refusing to run db:seed when NODE_ENV=production.");
-  }
-  const { hostname } = new URL(env.DATABASE_URL);
-  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
-    throw new Error(`Refusing to run db:seed against non-local host "${hostname}".`);
-  }
-}
-
 async function seed() {
-  assertLocalSeedEnvironment();
+  assertSeedTarget({
+    nodeEnv: env.NODE_ENV,
+    databaseUrl: env.DATABASE_URL,
+    testDatabaseUrl: process.env.TEST_DATABASE_URL, // only compared against, never connected to
+  });
 
   const client = postgres(env.DATABASE_URL, { max: 1, onnotice: () => {} });
   const db = drizzle({ client, schema });
 
   try {
     const passwordHash = await hashPassword(DEV_SEED_PASSWORD);
-
-    await db
-      .insert(schema.users)
-      .values([
-        {
-          id: SEED_IDS.admin,
-          email: "admin@gym.local",
-          name: "Admin User",
-          role: schema.ROLE.ADMIN,
-          passwordHash,
-        },
-        {
-          id: SEED_IDS.trainer,
-          email: "coach.mona@gym.local",
-          name: "Mona Hassan",
-          role: schema.ROLE.TRAINER,
-          passwordHash,
-        },
-        {
-          id: SEED_IDS.memberNour,
-          email: "nour@gym.local",
-          name: "Nour Adel",
-          role: schema.ROLE.MEMBER,
-          passwordHash,
-        },
-        {
-          id: SEED_IDS.memberKarim,
-          email: "karim@gym.local",
-          name: "Karim Tarek",
-          role: schema.ROLE.MEMBER,
-          passwordHash,
-        },
-      ])
-      .onConflictDoNothing();
-
-    // Ensure Nour has an active membership (Karim intentionally has none).
-    const [existingActive] = await db
-      .select({ id: schema.memberships.id })
-      .from(schema.memberships)
-      .where(and(eq(schema.memberships.userId, SEED_IDS.memberNour), eq(schema.memberships.status, "active")))
-      .limit(1);
-
-    if (!existingActive) {
-      const startsAt = new Date(Date.now() - DAY_MS);
-      const endsAt = new Date(Date.now() + 30 * DAY_MS);
-      await db
-        .insert(schema.memberships)
-        .values({
-          id: SEED_IDS.membershipNour,
-          userId: SEED_IDS.memberNour,
-          plan: "monthly",
-          status: "active",
-          startsAt,
-          endsAt,
-        })
-        .onConflictDoNothing();
-    }
-
     const now = Date.now();
+
     const classDefs = [
-      {
-        id: SEED_IDS.classes[0],
-        title: "HIIT Express",
-        startsAt: new Date(now + 75 * MIN_MS), // inside 2h cutoff -> tests CANCELLATION_CLOSED
-        durationMin: 45,
-        capacity: 12,
-      },
-      {
-        id: SEED_IDS.classes[1],
-        title: "Spin 45",
-        startsAt: cairoLocalTime(1, 9, 0),
-        durationMin: 45,
-        capacity: 2, // 1 booked -> 1 seat left
-      },
-      {
-        id: SEED_IDS.classes[2],
-        title: "Kettlebell Power",
-        startsAt: cairoLocalTime(1, 18, 0),
-        durationMin: 60,
-        capacity: 12,
-      },
-      {
-        id: SEED_IDS.classes[3],
-        title: "Strength Foundations",
-        startsAt: cairoLocalTime(2, 8, 0),
-        durationMin: 60,
-        capacity: 10,
-      },
-      {
-        id: SEED_IDS.classes[4],
-        title: "Boxing Basics",
-        startsAt: cairoLocalTime(2, 19, 0),
-        durationMin: 50,
-        capacity: 1, // 1 booked -> full
-      },
-      {
-        id: SEED_IDS.classes[5],
-        title: "Mobility Flow",
-        startsAt: cairoLocalTime(3, 10, 0),
-        durationMin: 45,
-        capacity: 16,
-      },
-      {
-        id: SEED_IDS.classes[6],
-        title: "Core Conditioning",
-        startsAt: cairoLocalTime(4, 17, 30),
-        durationMin: 45,
-        capacity: 14,
-      },
-      {
-        id: SEED_IDS.classes[7],
-        title: "Sunday Sweat",
-        startsAt: cairoLocalTime(5, 11, 0),
-        durationMin: 60,
-        capacity: 20,
-      },
-    ];
+      // Starts in 75 minutes: inside the 2h cutoff, so Cancel is closed for Nour's booking.
+      { startsAt: new Date(now + 75 * MIN_MS), title: "HIIT Express", durationMin: 45, capacity: 12 },
+      { startsAt: cairoWallTime(1, 9, 0), title: "Spin 45", durationMin: 45, capacity: 2 }, // 1 seat left
+      { startsAt: cairoWallTime(1, 18, 0), title: "Kettlebell Power", durationMin: 60, capacity: 12 },
+      { startsAt: cairoWallTime(2, 8, 0), title: "Strength Foundations", durationMin: 60, capacity: 10 },
+      { startsAt: cairoWallTime(2, 19, 0), title: "Boxing Basics", durationMin: 50, capacity: 1 }, // full
+      { startsAt: cairoWallTime(3, 10, 0), title: "Mobility Flow", durationMin: 45, capacity: 16 },
+      { startsAt: cairoWallTime(4, 17, 30), title: "Core Conditioning", durationMin: 45, capacity: 14 },
+      { startsAt: cairoWallTime(5, 11, 0), title: "Sunday Sweat", durationMin: 60, capacity: 20 },
+    ].map((c, i) => ({
+      id: SEED_IDS.classes[i],
+      trainerId: SEED_IDS.trainer,
+      title: c.title,
+      startsAt: c.startsAt,
+      endsAt: new Date(c.startsAt.getTime() + c.durationMin * MIN_MS),
+      capacity: c.capacity,
+      status: "scheduled" as const,
+    }));
 
-    await db
-      .insert(schema.gymClasses)
-      .values(
-        classDefs.map((c) => ({
-          id: c.id,
-          trainerId: SEED_IDS.trainer,
-          title: c.title,
-          startsAt: c.startsAt,
-          endsAt: new Date(c.startsAt.getTime() + c.durationMin * MIN_MS),
-          capacity: c.capacity,
-          status: "scheduled" as const,
-        })),
-      )
-      .onConflictDoNothing();
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(schema.users)
+        .values([
+          { id: SEED_IDS.admin, email: "admin@gym.local", name: "Admin User", role: schema.ROLE.ADMIN, passwordHash },
+          { id: SEED_IDS.trainer, email: "coach.mona@gym.local", name: "Mona Hassan", role: schema.ROLE.TRAINER, passwordHash },
+          { id: SEED_IDS.memberNour, email: "nour@gym.local", name: "Nour Adel", role: schema.ROLE.MEMBER, passwordHash },
+          { id: SEED_IDS.memberKarim, email: "karim@gym.local", name: "Karim Tarek", role: schema.ROLE.MEMBER, passwordHash },
+        ])
+        .onConflictDoNothing();
 
-    await db
-      .insert(schema.bookings)
-      .values([
-        // Nour has a booking inside 2h cutoff (tests NEXT CLASS + CANCELLATION_CLOSED) and one >2h away.
-        { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[0], status: "booked" },
-        { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[3], status: "booked" },
-        // Karim holds 1 seat in Spin 45 (leaving 1 seat open) and the sole seat in Boxing Basics (full).
-        { userId: SEED_IDS.memberKarim, classId: SEED_IDS.classes[1], status: "booked" },
-        { userId: SEED_IDS.memberKarim, classId: SEED_IDS.classes[4], status: "booked" },
-      ])
-      .onConflictDoNothing({ target: [schema.bookings.userId, schema.bookings.classId] });
+      // Nour always has an active plan covering the next month; Karim intentionally has none.
+      const membership = {
+        userId: SEED_IDS.memberNour,
+        plan: "monthly",
+        status: "active" as const,
+        startsAt: new Date(now - DAY_MS),
+        endsAt: new Date(now + 30 * DAY_MS),
+      };
+      await tx
+        .insert(schema.memberships)
+        .values({ id: SEED_IDS.membershipNour, ...membership })
+        .onConflictDoUpdate({ target: schema.memberships.id, set: membership });
 
-    console.log("Seeded dev users (admin, trainer, 2 members), 1 active membership, 8 upcoming classes, and 4 bookings.");
-    console.log(`Dev login password for all seeded accounts: ${DEV_SEED_PASSWORD}`);
-    console.log("Accounts: nour@gym.local (active plan), karim@gym.local (no plan), coach.mona@gym.local, admin@gym.local");
+      for (const cls of classDefs) {
+        await tx
+          .insert(schema.gymClasses)
+          .values(cls)
+          .onConflictDoUpdate({
+            target: schema.gymClasses.id,
+            set: {
+              trainerId: cls.trainerId,
+              title: cls.title,
+              startsAt: cls.startsAt,
+              endsAt: cls.endsAt,
+              capacity: cls.capacity,
+              status: cls.status,
+            },
+          });
+      }
+
+      // Reset the demo bookings: clear the seeded members' bookings on the seeded classes, then re-add.
+      await tx
+        .delete(schema.bookings)
+        .where(
+          and(
+            inArray(schema.bookings.userId, [SEED_IDS.memberNour, SEED_IDS.memberKarim]),
+            inArray(schema.bookings.classId, [...SEED_IDS.classes]),
+          ),
+        );
+      await tx.insert(schema.bookings).values([
+        // Nour: one inside the cutoff (cancel closed) and one comfortably outside it.
+        { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[0] },
+        { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[3] },
+        // Karim: 1 of 2 seats in Spin 45 and the only seat in Boxing Basics (full).
+        { userId: SEED_IDS.memberKarim, classId: SEED_IDS.classes[1] },
+        { userId: SEED_IDS.memberKarim, classId: SEED_IDS.classes[4] },
+      ]);
+    });
+
+    console.log("Seeded dev data (reset to a known state): 4 users, Nour's plan, 8 classes, 4 bookings.");
+    console.log("Accounts: nour@gym.local (active plan), karim@gym.local (no plan), coach.mona@gym.local (trainer), admin@gym.local");
+    console.log(`Local dev password for all of them: ${DEV_SEED_PASSWORD}`);
   } finally {
     await client.end();
   }
 }
 
 seed().catch((err) => {
-  const cause = err && typeof err === "object" && "cause" in err ? (err as { cause?: unknown }).cause : undefined;
+  // Messages are safe to print: the guard and Postgres errors never include the connection string.
   console.error("db:seed failed:", err instanceof Error ? err.message : err);
-  if (cause instanceof Error) {
-    console.error("cause:", cause.name, cause.message);
-  }
   process.exit(1);
 });
