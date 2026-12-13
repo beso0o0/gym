@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { and, asc, count, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -189,28 +189,43 @@ export type MemberBookingItem = {
   trainerName: string;
 };
 
+/** How many already-started bookings listMemberBookings returns (most recent first). */
+export const PAST_BOOKINGS_LIMIT = 50;
+
 /**
  * Bookings scoped to the viewer (via bookingScope), enriched with class details and trainer name.
+ * Returns every upcoming booking plus the PAST_BOOKINGS_LIMIT most recent past ones, oldest first.
  * Never returns user IDs, trainer IDs, or emails.
  */
 export async function listMemberBookings(viewer: SessionUser): Promise<MemberBookingItem[]> {
-  return db
-    .select({
-      id: bookings.id,
-      classId: bookings.classId,
-      status: bookings.status,
-      createdAt: bookings.createdAt,
-      classTitle: gymClasses.title,
-      startsAt: gymClasses.startsAt,
-      endsAt: gymClasses.endsAt,
-      classStatus: gymClasses.status,
-      trainerName: users.name,
-    })
-    .from(bookings)
-    .innerJoin(gymClasses, eq(bookings.classId, gymClasses.id))
-    .innerJoin(users, eq(gymClasses.trainerId, users.id))
-    .where(bookingScope(viewer))
-    .orderBy(asc(gymClasses.startsAt));
+  const now = new Date();
+  const select = () =>
+    db
+      .select({
+        id: bookings.id,
+        classId: bookings.classId,
+        status: bookings.status,
+        createdAt: bookings.createdAt,
+        classTitle: gymClasses.title,
+        startsAt: gymClasses.startsAt,
+        endsAt: gymClasses.endsAt,
+        classStatus: gymClasses.status,
+        trainerName: users.name,
+      })
+      .from(bookings)
+      .innerJoin(gymClasses, eq(bookings.classId, gymClasses.id))
+      .innerJoin(users, eq(gymClasses.trainerId, users.id));
+
+  const [upcoming, past] = await Promise.all([
+    select()
+      .where(and(bookingScope(viewer), gt(gymClasses.startsAt, now)))
+      .orderBy(asc(gymClasses.startsAt)),
+    select()
+      .where(and(bookingScope(viewer), lte(gymClasses.startsAt, now)))
+      .orderBy(desc(gymClasses.startsAt))
+      .limit(PAST_BOOKINGS_LIMIT),
+  ]);
+  return [...past.reverse(), ...upcoming];
 }
 
 /**

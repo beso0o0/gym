@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { bookClass, cancelBooking, listMemberBookings } from "@/lib/data/bookings";
-import { listUpcomingClasses } from "@/lib/data/classes";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { bookings, gymClasses } from "@/db/schema";
+import { bookClass, cancelBooking, listMemberBookings, PAST_BOOKINGS_LIMIT } from "@/lib/data/bookings";
+import { listUpcomingClasses, SCHEDULE_HORIZON_DAYS } from "@/lib/data/classes";
 import { makeClass, makeMembership, makeUser } from "./helpers";
 
 const HOUR = 3_600_000;
@@ -93,5 +96,74 @@ describe("listMemberBookings", () => {
 
     const listAdmin = await listMemberBookings(admin);
     expect(listAdmin.map((b) => b.id)).toEqual([bookingA.id, bookingB.id]);
+  });
+});
+
+describe("bounded member reads", () => {
+  it("lists only classes inside the schedule horizon", async () => {
+    const trainer = await makeUser("TRAINER", "Coach Mona");
+    const member = await makeUser("MEMBER", "Nour");
+    const inside = await makeClass(trainer.id, { startsAt: new Date(Date.now() + (SCHEDULE_HORIZON_DAYS - 1) * DAY) });
+    await makeClass(trainer.id, { startsAt: new Date(Date.now() + (SCHEDULE_HORIZON_DAYS + 1) * DAY) });
+
+    const list = await listUpcomingClasses(member);
+    expect(list.map((c) => c.id)).toEqual([inside.id]);
+  });
+
+  it("returns every upcoming booking plus only the most recent past ones, oldest first", async () => {
+    const trainer = await makeUser("TRAINER", "Coach Omar");
+    const member = await makeUser("MEMBER", "Nour");
+    const other = await makeUser("MEMBER", "Karim");
+    await makeMembership(member.id);
+
+    // PAST_BOOKINGS_LIMIT + 2 past classes (bookClass refuses past classes, so insert directly).
+    const pastCount = PAST_BOOKINGS_LIMIT + 2;
+    const pastClasses = await db
+      .insert(gymClasses)
+      .values(
+        Array.from({ length: pastCount }, (_, i) => {
+          const startsAt = new Date(Date.now() - (i + 2) * DAY); // i = 0 is the most recent
+          return {
+            trainerId: trainer.id,
+            title: `Past ${i}`,
+            capacity: 10,
+            startsAt,
+            endsAt: new Date(startsAt.getTime() + HOUR),
+          };
+        }),
+      )
+      .returning();
+    await db.insert(bookings).values(pastClasses.map((c) => ({ userId: member.id, classId: c.id })));
+    // Someone else's past booking must never show up.
+    await db.insert(bookings).values({ userId: other.id, classId: pastClasses[0].id });
+
+    const soon = await makeClass(trainer.id, { startsAt: new Date(Date.now() + 3 * HOUR) });
+    const later = await makeClass(trainer.id, { startsAt: new Date(Date.now() + 2 * DAY) });
+    await bookClass(member, { classId: later.id, idempotencyKey: randomUUID() });
+    await bookClass(member, { classId: soon.id, idempotencyKey: randomUUID() });
+
+    const list = await listMemberBookings(member);
+    expect(list).toHaveLength(PAST_BOOKINGS_LIMIT + 2);
+    const starts = list.map((b) => b.startsAt.getTime());
+    expect(starts).toEqual([...starts].sort((a, b) => a - b)); // oldest first overall
+    expect(list.slice(-2).map((b) => b.classId)).toEqual([soon.id, later.id]);
+    const pastTitles = list.slice(0, PAST_BOOKINGS_LIMIT).map((b) => b.classTitle);
+    expect(pastTitles).not.toContain(`Past ${pastCount - 1}`); // the two oldest were dropped
+    expect(pastTitles).not.toContain(`Past ${pastCount - 2}`);
+    expect(pastTitles).toContain("Past 0");
+  });
+
+  it("reports a cancelled class so the UI can stop offering Cancel", async () => {
+    const trainer = await makeUser("TRAINER", "Coach Mona");
+    const member = await makeUser("MEMBER", "Nour");
+    await makeMembership(member.id);
+    const cls = await makeClass(trainer.id, { startsAt: new Date(Date.now() + DAY) });
+    await bookClass(member, { classId: cls.id, idempotencyKey: randomUUID() });
+    await db.update(gymClasses).set({ status: "cancelled" }).where(eq(gymClasses.id, cls.id));
+
+    const [item] = await listMemberBookings(member);
+    expect(item).toMatchObject({ status: "booked", classStatus: "cancelled" });
+    // A cancelled class also leaves the schedule.
+    expect(await listUpcomingClasses(member)).toHaveLength(0);
   });
 });

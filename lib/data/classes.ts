@@ -1,11 +1,14 @@
 import "server-only";
-import { and, asc, count, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { bookings, gymClasses, ROLE, users, type Booking, type GymClass } from "@/db/schema";
 import { hasRole, type SessionUser } from "@/lib/auth";
 import type { CreateClassInput } from "@/lib/validation";
 import { DomainError } from "./errors";
 import { classScope } from "./scopes";
+
+/** The member schedule shows classes starting within this many days, so the list cannot grow unbounded. */
+export const SCHEDULE_HORIZON_DAYS = 28;
 
 export type UpcomingClassItem = {
   id: GymClass["id"];
@@ -20,11 +23,12 @@ export type UpcomingClassItem = {
 };
 
 /**
- * Upcoming scheduled classes with trainer name, booked count, and the caller's own booking status.
+ * Scheduled classes starting within SCHEDULE_HORIZON_DAYS, with trainer name, booked count, and the caller's own booking status.
  * Classes are shared schedule data (not owned), so any signed-in user may list them.
  * Never returns trainer IDs, emails, or other members' IDs.
  */
 export async function listUpcomingClasses(viewer: SessionUser): Promise<UpcomingClassItem[]> {
+  const now = new Date();
   const rows = await db
     .select({
       id: gymClasses.id,
@@ -38,7 +42,13 @@ export async function listUpcomingClasses(viewer: SessionUser): Promise<Upcoming
     .from(gymClasses)
     .innerJoin(users, eq(gymClasses.trainerId, users.id))
     .leftJoin(bookings, and(eq(bookings.classId, gymClasses.id), eq(bookings.status, "booked")))
-    .where(and(eq(gymClasses.status, "scheduled"), gt(gymClasses.startsAt, new Date())))
+    .where(
+      and(
+        eq(gymClasses.status, "scheduled"),
+        gt(gymClasses.startsAt, now),
+        lt(gymClasses.startsAt, new Date(now.getTime() + SCHEDULE_HORIZON_DAYS * 86_400_000)),
+      ),
+    )
     .groupBy(gymClasses.id, users.name)
     .orderBy(asc(gymClasses.startsAt));
 
