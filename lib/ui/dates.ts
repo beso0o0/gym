@@ -56,6 +56,46 @@ function anchorFromKey(key: string): Date {
   return new Date(`${key}T12:00:00Z`);
 }
 
+/** Whole Cairo calendar days from `from` to `to` (negative if `to` is earlier). */
+function calendarDaysBetween(from: Date, to: Date): number {
+  const diff = anchorFromKey(cairoDateKey(to)).getTime() - anchorFromKey(cairoDateKey(from)).getTime();
+  return Math.round(diff / DAY_MS);
+}
+
+const wallClockFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: GYM_TIME_ZONE,
+  hourCycle: "h23",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric",
+});
+
+/** Cairo's offset from UTC (ms) at the given instant: +2h in winter, +3h during DST. */
+function cairoOffsetMs(instant: Date): number {
+  const parts: Record<string, number> = {};
+  for (const part of wallClockFormatter.formatToParts(instant)) {
+    if (part.type !== "literal") parts[part.type] = Number(part.value);
+  }
+  const wallAsUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  return wallAsUtc - Math.floor(instant.getTime() / 1000) * 1000;
+}
+
+/**
+ * The instant at which the Cairo wall clock reads `hour:minute` on the Cairo day that is
+ * `daysFromToday` days after today. The offset is resolved at the target instant (two passes),
+ * so it stays correct on the days Egypt's DST starts or ends.
+ */
+export function cairoWallTime(daysFromToday: number, hour: number, minute: number, now: Date = new Date()): Date {
+  const targetDay = anchorFromKey(cairoDateKey(now)).getTime() + daysFromToday * DAY_MS;
+  const [year, month, day] = cairoDateKey(new Date(targetDay)).split("-").map(Number);
+  const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute);
+  const first = wallAsUtc - cairoOffsetMs(new Date(wallAsUtc - 3 * 60 * 60 * 1000));
+  return new Date(wallAsUtc - cairoOffsetMs(new Date(first)));
+}
+
 export type WeekDaySlot = {
   key: string;
   shortLabel: string;
@@ -138,13 +178,30 @@ export function getCancellationDeadline(startsAt: Date): Date {
   return new Date(startsAt.getTime() - CANCELLATION_CUTOFF_MS);
 }
 
-export function isWithinCancellationWindow(startsAt: Date, now: Date = new Date()): boolean {
+/** True while a member can still cancel (same strict comparison as the server's UPDATE). */
+export function isCancellationOpen(startsAt: Date, now: Date = new Date()): boolean {
   return startsAt.getTime() - now.getTime() > CANCELLATION_CUTOFF_MS;
 }
 
-export function daysRemaining(endsAt: Date, now: Date = new Date()): number {
-  const diff = endsAt.getTime() - now.getTime();
-  return Math.max(0, Math.ceil(diff / DAY_MS));
+/** "17:00" when the deadline is today (Cairo), otherwise "Tomorrow, 07:00" / "Mon, Dec 14, 07:00". */
+export function formatCancellationDeadline(startsAt: Date, now: Date = new Date()): string {
+  const deadline = getCancellationDeadline(startsAt);
+  const time = formatTime(deadline);
+  return cairoDateKey(deadline) === cairoDateKey(now) ? time : `${formatRelativeDay(deadline, now)}, ${time}`;
+}
+
+export function membershipProgress(
+  membership: { startsAt: Date; endsAt: Date },
+  now: Date = new Date(),
+): { totalDays: number; daysLeft: number; percent: number } {
+  const totalDays = Math.max(1, calendarDaysBetween(membership.startsAt, membership.endsAt));
+  const daysLeft = Math.min(totalDays, Math.max(0, calendarDaysBetween(now, membership.endsAt)));
+  return { totalDays, daysLeft, percent: Math.round((daysLeft / totalDays) * 100) };
+}
+
+export function formatDaysLeft(daysLeft: number): string {
+  if (daysLeft <= 0) return "Ends today";
+  return daysLeft === 1 ? "1 day left" : `${daysLeft} days left`;
 }
 
 export function pickDisplayMembership<T extends { status: string; startsAt: Date; endsAt: Date }>(

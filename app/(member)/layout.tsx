@@ -24,7 +24,7 @@ async function MemberLayoutContent({ children }: { children: ReactNode }) {
   if (gate.status === "staff") {
     return <StaffPlaceholder user={gate.user} />;
   }
-  return <AppShell user={gate.viewer}>{children}</AppShell>;
+  return <AppShell userName={gate.viewer.name}>{children}</AppShell>;
 }
 
 export default function MemberLayout({ children }: { children: ReactNode }) {

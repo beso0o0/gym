@@ -2,12 +2,16 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { BookClassButton } from "@/components/BookClassButton";
 import { CancelBookingButton } from "@/components/CancelBookingButton";
+import { StatusBadge } from "@/components/StatusBadge";
 import { listMemberBookings } from "@/lib/data/bookings";
 import { listUpcomingClasses } from "@/lib/data/classes";
 import { listMemberships } from "@/lib/data/memberships";
+import { bookingBadge, canCancelBooking } from "@/lib/ui/booking-status";
+import { activeMembershipWindows, isClassCovered } from "@/lib/ui/coverage";
 import {
   cairoDateKey,
-  daysRemaining,
+  formatCancellationDeadline,
+  formatDaysLeft,
   formatFullDate,
   formatHeaderDate,
   formatRelativeDay,
@@ -15,8 +19,7 @@ import {
   formatTimeRange,
   getCairoDayBadge,
   getCairoWeekDays,
-  getCancellationDeadline,
-  isWithinCancellationWindow,
+  membershipProgress,
   pickDisplayMembership,
 } from "@/lib/ui/dates";
 import { getMemberGate } from "@/lib/ui/member-auth";
@@ -35,13 +38,8 @@ async function DashboardContent() {
   const now = new Date();
   const { active: activeMembership, current: displayMembership } = pickDisplayMembership(memberships, now);
 
-  const membershipTotalDays = displayMembership
-    ? Math.max(1, Math.ceil((displayMembership.endsAt.getTime() - displayMembership.startsAt.getTime()) / 86_400_000))
-    : 30;
-  const membershipDaysLeft = displayMembership ? daysRemaining(displayMembership.endsAt, now) : 0;
-  const membershipProgress = displayMembership
-    ? Math.min(100, Math.max(0, Math.round((membershipDaysLeft / membershipTotalDays) * 100)))
-    : 0;
+  const progress = displayMembership ? membershipProgress(displayMembership, now) : null;
+  const membershipWindows = activeMembershipWindows(memberships);
 
   const upcomingBookings = bookings.filter((b) => b.startsAt.getTime() > now.getTime());
   const nextClass =
@@ -115,11 +113,11 @@ async function DashboardContent() {
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-volt-surface-2">
                   <div
                     className={`h-full rounded-full ${activeMembership ? "bg-volt-lime" : "bg-volt-muted/40"}`}
-                    style={{ width: `${activeMembership ? membershipProgress : 0}%` }}
+                    style={{ width: `${activeMembership && progress ? progress.percent : 0}%` }}
                   />
                 </div>
                 <p className="mt-2.5 text-xs text-volt-muted">
-                  {activeMembership ? `${membershipDaysLeft} days left` : "No active membership coverage"}
+                  {activeMembership && progress ? formatDaysLeft(progress.daysLeft) : "No active membership coverage"}
                 </p>
               </div>
             </>
@@ -160,11 +158,13 @@ async function DashboardContent() {
               </div>
 
               <div className="mt-5 flex flex-col gap-2">
-                <CancelBookingButton bookingId={nextClass.id} variant="lime" />
+                {canCancelBooking(nextClass, now) && (
+                  <CancelBookingButton bookingId={nextClass.id} variant="lime" />
+                )}
                 <p className="text-xs font-medium text-[#232A10]">
-                  {isWithinCancellationWindow(nextClass.startsAt, now)
-                    ? `Free cancellation until ${formatTime(getCancellationDeadline(nextClass.startsAt))}`
-                    : "Free cancellation window closed (<2h before start)"}
+                  {canCancelBooking(nextClass, now)
+                    ? `Free cancellation until ${formatCancellationDeadline(nextClass.startsAt, now)}`
+                    : "Free cancellation closed (less than 2 hours before start)"}
                 </p>
               </div>
             </>
@@ -204,23 +204,25 @@ async function DashboardContent() {
             </span>
           </div>
 
-          <div className="mt-6 grid grid-cols-7 gap-2" aria-label="Saturday to Friday booking days">
+          <ul className="mt-6 grid grid-cols-7 gap-2" aria-label="Saturday to Friday booking days">
             {weekDays.map((day) => {
               const hasBooking = bookedDayKeys.has(day.key);
               return (
-                <div key={day.key} className="flex flex-col items-center gap-2">
-                  <span className="text-xs font-medium text-volt-muted">{day.letter}</span>
+                <li key={day.key} className="flex flex-col items-center gap-2">
+                  <span aria-hidden="true" className="text-xs font-medium text-volt-muted">
+                    {day.letter}
+                  </span>
                   <span
-                    title={`${day.shortLabel} (${day.key})`}
-                    aria-label={`${day.shortLabel}: ${hasBooking ? "booked" : "no booking"}`}
-                    className={`h-8 w-full rounded-lg ${
-                      hasBooking ? "bg-volt-lime" : "bg-volt-surface-2"
-                    }`}
+                    aria-hidden="true"
+                    className={`h-8 w-full rounded-lg ${hasBooking ? "bg-volt-lime" : "bg-volt-surface-2"}`}
                   />
-                </div>
+                  <span className="sr-only">
+                    {day.shortLabel}: {hasBooking ? "booked" : "no booking"}
+                  </span>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </section>
       </div>
 
@@ -249,7 +251,7 @@ async function DashboardContent() {
             <ul className="mt-4 divide-y divide-volt-border">
               {upcomingBookings.slice(0, 4).map((b) => {
                 const badge = getCairoDayBadge(b.startsAt);
-                const isBooked = b.status === "booked";
+                const status = bookingBadge(b, now);
                 return (
                   <li key={b.id} className="flex items-center justify-between gap-4 py-3.5 first:pt-1 last:pb-1">
                     <div className="flex items-center gap-4">
@@ -269,15 +271,7 @@ async function DashboardContent() {
                       </div>
                     </div>
 
-                    <span
-                      className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold capitalize ${
-                        isBooked
-                          ? "bg-volt-success/15 text-volt-success"
-                          : "bg-volt-surface-2 text-volt-muted"
-                      }`}
-                    >
-                      {isBooked ? "Booked" : "Cancelled"}
-                    </span>
+                    <StatusBadge label={status.label} tone={status.tone} />
                   </li>
                 );
               })}
@@ -345,7 +339,7 @@ async function DashboardContent() {
                       classId={cls.id}
                       isBooked={isBooked}
                       isFull={isFull}
-                      compact
+                      needsMembership={!isClassCovered(membershipWindows, cls.startsAt)}
                     />
                   </li>
                 );

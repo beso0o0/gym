@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { ROLE } from "@/db/schema";
 import { AuthError, getCurrentUser, requireRole, type SessionUser } from "@/lib/auth";
@@ -10,8 +11,10 @@ export type MemberGateResult =
 /**
  * Enforces requireRole(ROLE.MEMBER) for member layout and pages.
  * Keeps redirect() strictly outside try/catch so NEXT_REDIRECT is never swallowed.
+ * Memoised per request (React cache), so the layout and the page share one session lookup
+ * while each still calls it: a layout check alone does not protect a page.
  */
-export async function getMemberGate(): Promise<MemberGateResult> {
+export const getMemberGate = cache(async function getMemberGate(): Promise<MemberGateResult> {
   let outcome: "ok" | "forbidden" | "unauthenticated" = "unauthenticated";
   let viewer: SessionUser | null = null;
 
@@ -31,4 +34,4 @@ export async function getMemberGate(): Promise<MemberGateResult> {
   if (outcome === "unauthenticated") redirect("/login");
   if (outcome === "forbidden") return { status: "staff", user: await getCurrentUser() };
   return { status: "ok", viewer: viewer! };
-}
+});

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { login, register } from "@/lib/actions/auth";
+import { BRAND_NAME } from "@/lib/ui/brand";
+import { formatActionError } from "@/lib/ui/booking-errors";
 
 type AuthMode = "login" | "register";
 
@@ -34,13 +36,15 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
         return;
       }
 
-      if (isLogin) {
-        // Login failure always displays a single generic message (never reveals email existence).
+      if (res.error === "INTERNAL") {
+        setError(formatActionError("INTERNAL"));
+      } else if (isLogin) {
+        // Every other login failure shows one generic message (never reveals whether the email exists).
         setError("Invalid email or password");
       } else if (res.error === "INVALID_INPUT") {
         setError("Check your name, email, and password (minimum 8 characters).");
       } else {
-        setError("Unable to create your account. Please try again.");
+        setError("We couldn't create that account. If you already registered, sign in instead.");
       }
     } catch {
       setError("Network error. Please try again.");
@@ -59,7 +63,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
             </svg>
           </span>
           <div>
-            <p className="font-display text-sm font-bold tracking-wide text-volt-text">VOLT GYM</p>
+            <p className="font-display text-sm font-bold tracking-wide text-volt-text">{BRAND_NAME.toUpperCase()}</p>
             <p className="text-xs text-volt-muted">Member portal</p>
           </div>
         </div>
@@ -88,7 +92,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Nour Adel"
-                className="min-h-11 w-full rounded-xl border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/60 focus:border-volt-lime focus:outline-none"
+                className="min-h-11 w-full rounded-xl border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/80 focus:border-volt-lime focus:outline-none"
               />
             </div>
           )}
@@ -106,7 +110,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="nour@gym.local"
-              className="min-h-11 w-full rounded-xl border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/60 focus:border-volt-lime focus:outline-none"
+              className="min-h-11 w-full rounded-xl border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/80 focus:border-volt-lime focus:outline-none"
             />
           </div>
 
@@ -124,7 +128,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={isLogin ? "Enter your password" : "At least 8 characters"}
-              className="min-h-11 w-full rounded-xl border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/60 focus:border-volt-lime focus:outline-none"
+              className="min-h-11 w-full rounded-xl border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/80 focus:border-volt-lime focus:outline-none"
             />
           </div>
 

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
-import type { SessionUser } from "@/lib/auth";
+import { BRAND_NAME } from "@/lib/ui/brand";
 import { LogoutButton } from "./LogoutButton";
 
 const NAV_ITEMS = [
@@ -58,7 +58,8 @@ function initialsFor(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export function AppShell({ user, children }: { user: SessionUser; children: ReactNode }) {
+/** Takes only the display name: nothing else about the user needs to reach the browser. */
+export function AppShell({ userName, children }: { userName: string; children: ReactNode }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -90,10 +91,10 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-3 rounded-xl border border-volt-border bg-volt-surface p-3">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-volt-surface-2 text-xs font-semibold text-volt-text">
-          {initialsFor(user.name)}
+          {initialsFor(userName)}
         </div>
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-volt-text">{user.name}</p>
+          <p className="truncate text-sm font-semibold text-volt-text">{userName}</p>
           <p className="text-xs text-volt-muted">Member</p>
         </div>
       </div>
@@ -103,6 +104,12 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
 
   return (
     <div className="min-h-screen bg-volt-bg text-volt-text lg:flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-volt-lime focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-volt-ink"
+      >
+        Skip to content
+      </a>
       {/* Mobile top bar */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-volt-border bg-volt-bg/95 px-4 py-3 backdrop-blur lg:hidden">
         <Link href="/dashboard" className="flex items-center gap-2.5">
@@ -111,7 +118,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12" />
             </svg>
           </span>
-          <span className="font-display text-base font-bold tracking-tight text-volt-text">VOLT GYM</span>
+          <span className="font-display text-base font-bold tracking-tight text-volt-text">{BRAND_NAME.toUpperCase()}</span>
         </Link>
         <button
           type="button"
@@ -149,7 +156,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12" />
               </svg>
             </span>
-            <span className="font-display text-base font-bold tracking-tight text-volt-text">VOLT GYM</span>
+            <span className="font-display text-base font-bold tracking-tight text-volt-text">{BRAND_NAME.toUpperCase()}</span>
           </Link>
           {navLinks}
         </div>
@@ -157,7 +164,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
       </aside>
 
       {/* Main content */}
-      <main className="min-w-0 flex-1 px-4 py-6 sm:px-8 sm:py-8">
+      <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 px-4 py-6 outline-none sm:px-8 sm:py-8">
         <div className="mx-auto max-w-6xl">{children}</div>
       </main>
     </div>

@@ -21,3 +21,9 @@ body {
   color: var(--color-volt-text);
   font-family: var(--font-sans);
 }
+
+/* Visible keyboard focus everywhere; components on a lime surface override the colour. */
+:focus-visible {
+  outline: 2px solid var(--color-volt-lime);
+  outline-offset: 2px;
+}

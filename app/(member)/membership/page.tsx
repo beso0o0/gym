@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { listMemberships } from "@/lib/data/memberships";
-import { daysRemaining, formatFullDate, pickDisplayMembership } from "@/lib/ui/dates";
+import { StatusBadge } from "@/components/StatusBadge";
+import { formatDaysLeft, formatFullDate, membershipProgress, pickDisplayMembership } from "@/lib/ui/dates";
 import { getMemberGate } from "@/lib/ui/member-auth";
 
 async function MembershipContent() {
@@ -12,11 +13,7 @@ async function MembershipContent() {
   const now = new Date();
   const { active, current, sorted } = pickDisplayMembership(memberships, now);
   const isCurrentActive = Boolean(active);
-  const totalDays = current
-    ? Math.max(1, Math.ceil((current.endsAt.getTime() - current.startsAt.getTime()) / 86_400_000))
-    : 30;
-  const remaining = current ? daysRemaining(current.endsAt, now) : 0;
-  const progress = current ? Math.min(100, Math.max(0, Math.round((remaining / totalDays) * 100))) : 0;
+  const progress = current ? membershipProgress(current, now) : null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -36,15 +33,10 @@ async function MembershipContent() {
             <span className="text-xs font-semibold uppercase tracking-[0.14em] text-volt-muted">
               CURRENT PLAN
             </span>
-            <span
-              className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${
-                isCurrentActive
-                  ? "bg-volt-success/15 text-volt-success"
-                  : "bg-volt-surface-2 text-volt-muted"
-              }`}
-            >
-              {isCurrentActive ? "Active" : current.status}
-            </span>
+            <StatusBadge
+              label={isCurrentActive ? "Active" : current.status.charAt(0).toUpperCase() + current.status.slice(1)}
+              tone={isCurrentActive ? "success" : "muted"}
+            />
           </div>
 
           <h2 className="mt-4 font-display text-3xl font-bold capitalize tracking-tight text-volt-text">
@@ -67,7 +59,7 @@ async function MembershipContent() {
             <div className="rounded-xl border border-volt-border bg-volt-bg p-4">
               <p className="text-xs text-volt-muted">Remaining</p>
               <p className="mt-1 font-display text-base font-semibold text-volt-lime">
-                {isCurrentActive ? `${remaining} days left` : "0 days left"}
+                {isCurrentActive && progress ? formatDaysLeft(progress.daysLeft) : "Not active"}
               </p>
             </div>
           </div>
@@ -76,7 +68,7 @@ async function MembershipContent() {
             <div className="h-2 w-full overflow-hidden rounded-full bg-volt-surface-2">
               <div
                 className={`h-full rounded-full ${isCurrentActive ? "bg-volt-lime" : "bg-volt-muted/40"}`}
-                style={{ width: `${isCurrentActive ? progress : 0}%` }}
+                style={{ width: `${isCurrentActive && progress ? progress.percent : 0}%` }}
               />
             </div>
             <p className="mt-3 text-sm text-volt-muted">
@@ -120,9 +112,10 @@ async function MembershipContent() {
                     {formatFullDate(m.startsAt)} – {formatFullDate(m.endsAt)}
                   </p>
                 </div>
-                <span className="rounded-full bg-volt-surface-2 px-3 py-1 text-xs font-medium capitalize text-volt-muted">
-                  {m.status}
-                </span>
+                <StatusBadge
+                  label={m.status.charAt(0).toUpperCase() + m.status.slice(1)}
+                  tone={m.status === "active" ? "success" : "muted"}
+                />
               </li>
             ))}
           </ul>

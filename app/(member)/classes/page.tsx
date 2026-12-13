@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { ScheduleView } from "@/components/ScheduleView";
 import { listUpcomingClasses } from "@/lib/data/classes";
 import { listMemberships } from "@/lib/data/memberships";
-import { pickDisplayMembership } from "@/lib/ui/dates";
+import { activeMembershipWindows } from "@/lib/ui/coverage";
 import { getMemberGate } from "@/lib/ui/member-auth";
 
 async function ClassesContent() {
@@ -14,9 +14,7 @@ async function ClassesContent() {
     listMemberships(gate.viewer),
   ]);
 
-  const { active } = pickDisplayMembership(memberships);
-
-  return <ScheduleView classes={classes} activePlanName={active?.plan ?? null} />;
+  return <ScheduleView classes={classes} membershipWindows={activeMembershipWindows(memberships)} />;
 }
 
 export default function ClassesPage() {

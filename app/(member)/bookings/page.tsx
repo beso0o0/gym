@@ -1,15 +1,15 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { CancelBookingButton } from "@/components/CancelBookingButton";
+import { StatusBadge } from "@/components/StatusBadge";
 import { listMemberBookings } from "@/lib/data/bookings";
+import { bookingBadge, canCancelBooking } from "@/lib/ui/booking-status";
 import {
+  formatCancellationDeadline,
   formatDurationMinutes,
   formatRelativeDay,
-  formatTime,
   formatTimeRange,
   getCairoDayBadge,
-  getCancellationDeadline,
-  isWithinCancellationWindow,
 } from "@/lib/ui/dates";
 import { getMemberGate } from "@/lib/ui/member-auth";
 
@@ -57,8 +57,8 @@ async function BookingsContent() {
           <ul className="mt-4 divide-y divide-volt-border">
             {upcoming.map((b) => {
               const badge = getCairoDayBadge(b.startsAt);
-              const isBooked = b.status === "booked";
-              const canCancelFree = isWithinCancellationWindow(b.startsAt, now);
+              const status = bookingBadge(b, now);
+              const cancellable = canCancelBooking(b, now);
 
               return (
                 <li
@@ -78,32 +78,24 @@ async function BookingsContent() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2.5">
                         <h3 className="font-display text-base font-semibold text-volt-text">{b.classTitle}</h3>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                            isBooked
-                              ? "bg-volt-success/15 text-volt-success"
-                              : "bg-volt-surface-2 text-volt-muted"
-                          }`}
-                        >
-                          {isBooked ? "Booked" : "Cancelled"}
-                        </span>
+                        <StatusBadge label={status.label} tone={status.tone} />
                       </div>
                       <p className="mt-1 text-sm text-volt-muted">
                         {formatRelativeDay(b.startsAt, now)} ·{" "}
                         <span className="tabular-nums">{formatTimeRange(b.startsAt, b.endsAt)}</span> (
                         {formatDurationMinutes(b.startsAt, b.endsAt)}) · Coach {b.trainerName}
                       </p>
-                      {isBooked && (
+                      {b.status === "booked" && b.classStatus === "scheduled" && (
                         <p className="mt-1 text-xs text-volt-muted">
-                          {canCancelFree
-                            ? `Free cancellation until ${formatTime(getCancellationDeadline(b.startsAt))}`
+                          {cancellable
+                            ? `Free cancellation until ${formatCancellationDeadline(b.startsAt, now)}`
                             : "Free cancellation closed (within 2 hours of class start)"}
                         </p>
                       )}
                     </div>
                   </div>
 
-                  {isBooked && (
+                  {cancellable && (
                     <div className="shrink-0">
                       <CancelBookingButton bookingId={b.id} />
                     </div>
@@ -124,6 +116,7 @@ async function BookingsContent() {
           <ul className="mt-4 divide-y divide-volt-border">
             {past.map((b) => {
               const badge = getCairoDayBadge(b.startsAt);
+              const status = bookingBadge(b, now);
               return (
                 <li key={b.id} className="flex items-center justify-between gap-4 py-3.5 first:pt-1 last:pb-1">
                   <div className="flex items-center gap-4">
@@ -143,9 +136,7 @@ async function BookingsContent() {
                       </p>
                     </div>
                   </div>
-                  <span className="rounded-full bg-volt-surface-2 px-3 py-1 text-xs font-medium capitalize text-volt-muted">
-                    {b.status}
-                  </span>
+                  <StatusBadge label={status.label} tone={status.tone} />
                 </li>
               );
             })}

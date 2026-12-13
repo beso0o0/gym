@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Space_Grotesk } from "next/font/google";
+import { BRAND_NAME } from "@/lib/ui/brand";
 import "./globals.css";
 
 const spaceGrotesk = Space_Grotesk({
@@ -15,7 +16,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "VOLT Gym — Member Portal",
+  title: `${BRAND_NAME} — Member Portal`,
   description: "Book classes, manage your bookings, and track your membership.",
 };
 

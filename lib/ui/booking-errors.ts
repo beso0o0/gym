@@ -20,3 +20,20 @@ export const NETWORK_RETRY_MESSAGE = "Connection interrupted. Click again to ret
 export function formatActionError(code: ActionError): string {
   return ERROR_MESSAGES[code] ?? ERROR_MESSAGES.INTERNAL;
 }
+
+/** Outcomes that mean what the page is showing is out of date (seats taken, booking already made, ...). */
+const STALE_VIEW_ERRORS: ReadonlySet<ActionError> = new Set([
+  "CLASS_FULL",
+  "CONFLICT",
+  "INVALID_STATE",
+  "CANCELLATION_CLOSED",
+  "NOT_FOUND",
+]);
+
+export function isStaleViewError(code: ActionError): boolean {
+  return STALE_VIEW_ERRORS.has(code);
+}
+
+export function isSignedOutError(code: ActionError): boolean {
+  return code === "UNAUTHENTICATED";
+}
