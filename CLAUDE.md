@@ -71,3 +71,9 @@
 ## Pointers
 - Detailed rules live in `.claude/rules/`, loaded by `paths:` glob.
 - If new DB, action, route, or Redis code falls outside the globs, update them in the same change.
+
+## Source-of-truth docs
+- Product scope: [docs/PRD.md](docs/PRD.md)
+- Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Design system: [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
+- Current state and next step: [docs/handoff.md](docs/handoff.md)
