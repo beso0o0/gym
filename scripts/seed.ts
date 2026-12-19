@@ -1,0 +1,150 @@
+import "../lib/load-dotenv"; // must stay first: populates process.env before lib/env parses it
+import { and, inArray } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import postgres from "postgres";
+import * as schema from "../db/schema";
+import { hashPassword } from "../lib/auth/password";
+import { env } from "../lib/env";
+import { cairoWallTime } from "../lib/ui/dates";
+import { assertSeedTarget } from "./seed-guard";
+
+/**
+ * Dev-only seed. Safe to run any number of times: it brings the demo data back to a known state.
+ *   - Users: created once (never overwritten).
+ *   - Nour's membership, the 8 classes and the 4 bookings: reset on every run, so the schedule is
+ *     always in the future and cancelled/extra bookings from click-through testing are cleared.
+ *   - It only ever touches rows with the fixed seed ids below (and bookings of the seeded members
+ *     on the seeded classes). Anything else in the database is left alone.
+ * Refuses NODE_ENV=production, any non-local DATABASE_URL host, and the test database.
+ * Documented local-only password for every seeded account: GymDevPass123!
+ */
+const DEV_SEED_PASSWORD = "GymDevPass123!";
+
+const SEED_IDS = {
+  admin: "10000000-0000-4000-8000-000000000001",
+  trainer: "10000000-0000-4000-8000-000000000002",
+  memberNour: "10000000-0000-4000-8000-000000000003",
+  memberKarim: "10000000-0000-4000-8000-000000000004",
+  membershipNour: "20000000-0000-4000-8000-000000000001",
+  classes: [
+    "30000000-0000-4000-8000-000000000001",
+    "30000000-0000-4000-8000-000000000002",
+    "30000000-0000-4000-8000-000000000003",
+    "30000000-0000-4000-8000-000000000004",
+    "30000000-0000-4000-8000-000000000005",
+    "30000000-0000-4000-8000-000000000006",
+    "30000000-0000-4000-8000-000000000007",
+    "30000000-0000-4000-8000-000000000008",
+  ],
+} as const;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MIN_MS = 60 * 1000;
+
+async function seed() {
+  assertSeedTarget({
+    nodeEnv: env.NODE_ENV,
+    databaseUrl: env.DATABASE_URL,
+    testDatabaseUrl: process.env.TEST_DATABASE_URL, // only compared against, never connected to
+  });
+
+  const client = postgres(env.DATABASE_URL, { max: 1, onnotice: () => {} });
+  const db = drizzle({ client, schema });
+
+  try {
+    const passwordHash = await hashPassword(DEV_SEED_PASSWORD);
+    const now = Date.now();
+
+    const classDefs = [
+      // Starts in 75 minutes: inside the 2h cutoff, so Cancel is closed for Nour's booking.
+      { startsAt: new Date(now + 75 * MIN_MS), title: "HIIT Express", durationMin: 45, capacity: 12 },
+      { startsAt: cairoWallTime(1, 9, 0), title: "Spin 45", durationMin: 45, capacity: 2 }, // 1 seat left
+      { startsAt: cairoWallTime(1, 18, 0), title: "Kettlebell Power", durationMin: 60, capacity: 12 },
+      { startsAt: cairoWallTime(2, 8, 0), title: "Strength Foundations", durationMin: 60, capacity: 10 },
+      { startsAt: cairoWallTime(2, 19, 0), title: "Boxing Basics", durationMin: 50, capacity: 1 }, // full
+      { startsAt: cairoWallTime(3, 10, 0), title: "Mobility Flow", durationMin: 45, capacity: 16 },
+      { startsAt: cairoWallTime(4, 17, 30), title: "Core Conditioning", durationMin: 45, capacity: 14 },
+      { startsAt: cairoWallTime(5, 11, 0), title: "Sunday Sweat", durationMin: 60, capacity: 20 },
+    ].map((c, i) => ({
+      id: SEED_IDS.classes[i],
+      trainerId: SEED_IDS.trainer,
+      title: c.title,
+      startsAt: c.startsAt,
+      endsAt: new Date(c.startsAt.getTime() + c.durationMin * MIN_MS),
+      capacity: c.capacity,
+      status: "scheduled" as const,
+    }));
+
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(schema.users)
+        .values([
+          { id: SEED_IDS.admin, email: "admin@gym.local", name: "Admin User", role: schema.ROLE.ADMIN, passwordHash },
+          { id: SEED_IDS.trainer, email: "coach.mona@gym.local", name: "Mona Hassan", role: schema.ROLE.TRAINER, passwordHash },
+          { id: SEED_IDS.memberNour, email: "nour@gym.local", name: "Nour Adel", role: schema.ROLE.MEMBER, passwordHash },
+          { id: SEED_IDS.memberKarim, email: "karim@gym.local", name: "Karim Tarek", role: schema.ROLE.MEMBER, passwordHash },
+        ])
+        .onConflictDoNothing();
+
+      // Nour always has an active plan covering the next month; Karim intentionally has none.
+      const membership = {
+        userId: SEED_IDS.memberNour,
+        plan: "monthly",
+        status: "active" as const,
+        startsAt: new Date(now - DAY_MS),
+        endsAt: new Date(now + 30 * DAY_MS),
+      };
+      await tx
+        .insert(schema.memberships)
+        .values({ id: SEED_IDS.membershipNour, ...membership })
+        .onConflictDoUpdate({ target: schema.memberships.id, set: membership });
+
+      for (const cls of classDefs) {
+        await tx
+          .insert(schema.gymClasses)
+          .values(cls)
+          .onConflictDoUpdate({
+            target: schema.gymClasses.id,
+            set: {
+              trainerId: cls.trainerId,
+              title: cls.title,
+              startsAt: cls.startsAt,
+              endsAt: cls.endsAt,
+              capacity: cls.capacity,
+              status: cls.status,
+            },
+          });
+      }
+
+      // Reset the demo bookings: clear the seeded members' bookings on the seeded classes, then re-add.
+      await tx
+        .delete(schema.bookings)
+        .where(
+          and(
+            inArray(schema.bookings.userId, [SEED_IDS.memberNour, SEED_IDS.memberKarim]),
+            inArray(schema.bookings.classId, [...SEED_IDS.classes]),
+          ),
+        );
+      await tx.insert(schema.bookings).values([
+        // Nour: one inside the cutoff (cancel closed) and one comfortably outside it.
+        { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[0] },
+        { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[3] },
+        // Karim: 1 of 2 seats in Spin 45 and the only seat in Boxing Basics (full).
+        { userId: SEED_IDS.memberKarim, classId: SEED_IDS.classes[1] },
+        { userId: SEED_IDS.memberKarim, classId: SEED_IDS.classes[4] },
+      ]);
+    });
+
+    console.log("Seeded dev data (reset to a known state): 4 users, Nour's plan, 8 classes, 4 bookings.");
+    console.log("Accounts: nour@gym.local (active plan), karim@gym.local (no plan), coach.mona@gym.local (trainer), admin@gym.local");
+    console.log(`Local dev password for all of them: ${DEV_SEED_PASSWORD}`);
+  } finally {
+    await client.end();
+  }
+}
+
+seed().catch((err) => {
+  // Messages are safe to print: the guard and Postgres errors never include the connection string.
+  console.error("db:seed failed:", err instanceof Error ? err.message : err);
+  process.exit(1);
+});
