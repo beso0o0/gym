@@ -1,26 +1,29 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-volt-bg: #0D0F0E;
+  --color-volt-surface: #141716;
+  --color-volt-surface-2: #1B1F1D;
+  --color-volt-border: #262B28;
+  --color-volt-lime: #CFFF4A;
+  --color-volt-lime-hover: #DCF878;
+  --color-volt-ink: #0D0F0E;
+  --color-volt-text: #F3F5F4;
+  --color-volt-muted: #9CA6A0;
+  --color-volt-success: #4ADE80;
+  --color-volt-danger: #F87171;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-space-grotesk), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--color-volt-bg);
+  color: var(--color-volt-text);
+  font-family: var(--font-sans);
+}
+
+/* Visible keyboard focus everywhere; components on a lime surface override the colour. */
+:focus-visible {
+  outline: 2px solid var(--color-volt-lime);
+  outline-offset: 2px;
 }
