@@ -5,7 +5,9 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { formatDaysLeft, formatFullDate, membershipProgress, pickDisplayMembership } from "@/lib/ui/dates";
 import { getMemberGate } from "@/lib/ui/member-auth";
 import { checkoutReturnSchema } from "@/lib/payments/config";
+import { canStartPurchase } from "@/lib/payments/purchase-rule";
 import { renewalWindow } from "@/lib/payments/renewal-window";
+import { PurchasePanel } from "./PurchasePanel";
 import { RenewalPanel } from "./RenewalPanel";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -23,6 +25,8 @@ async function MembershipContent({ searchParams }: { searchParams: SearchParams 
   const latest = sorted[0];
   const canRenew = latest !== undefined && (latest.status === "active" || latest.status === "expired");
   const renewal = canRenew ? renewalWindow(latest, now) : null;
+  // Same rule the purchase checkout enforces under its lock (no plan yet, or the last was cancelled).
+  const canPurchase = canStartPurchase(memberships, now);
   const isCurrentActive = Boolean(active);
   const progress = current ? membershipProgress(current, now) : null;
 
@@ -37,7 +41,7 @@ async function MembershipContent({ searchParams }: { searchParams: SearchParams 
 
       {checkoutReturn === "success" && (
         <p role="status" className="rounded-xl border border-volt-success/40 bg-volt-success/10 px-4 py-3 text-sm font-medium text-volt-success">
-          Payment received. Your plan updates as soon as Stripe confirms it, usually within a minute. Refresh to see the new end date.
+          Payment received. Your plan is activated or extended as soon as Stripe confirms it, usually within a minute. Refresh to see it.
         </p>
       )}
       {checkoutReturn === "cancelled" && (
@@ -101,6 +105,7 @@ async function MembershipContent({ searchParams }: { searchParams: SearchParams 
           </div>
 
           {renewal && <RenewalPanel renewal={renewal} />}
+          {canPurchase && <PurchasePanel />}
         </section>
       ) : (
         <section
@@ -109,12 +114,12 @@ async function MembershipContent({ searchParams }: { searchParams: SearchParams 
         >
           <h2 className="font-display text-2xl font-bold text-volt-text">No membership on file</h2>
           <p className="mt-2 max-w-lg text-sm leading-relaxed text-volt-muted">
-            You can browse upcoming classes on the schedule, and once an admin assigns a membership plan to your
-            account you will be able to reserve spots.
+            Get a plan to reserve spots in classes, or pay at reception and staff will add it for you.
           </p>
+          {canPurchase && <PurchasePanel />}
           <Link
             href="/classes"
-            className="mt-5 inline-flex min-h-11 items-center justify-center rounded-full bg-volt-lime px-5 text-sm font-semibold text-volt-ink transition-colors hover:bg-volt-lime-hover"
+            className="mt-5 inline-flex min-h-11 items-center text-sm font-semibold text-volt-lime hover:underline"
           >
             View class schedule
           </Link>

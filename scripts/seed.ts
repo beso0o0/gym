@@ -126,12 +126,13 @@ async function seed() {
           ),
         );
       await tx.insert(schema.bookings).values([
-        // Nour: one inside the cutoff (cancel closed) and one comfortably outside it.
+        // Nour: one inside the cutoff (cancel closed) and one comfortably outside it,
+        // 1 of 2 seats in Spin 45, and the only seat in Boxing Basics (full).
+        // Karim has no plan (the onboarding demo), so he has no bookings either.
         { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[0] },
         { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[3] },
-        // Karim: 1 of 2 seats in Spin 45 and the only seat in Boxing Basics (full).
-        { userId: SEED_IDS.memberKarim, classId: SEED_IDS.classes[1] },
-        { userId: SEED_IDS.memberKarim, classId: SEED_IDS.classes[4] },
+        { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[1] },
+        { userId: SEED_IDS.memberNour, classId: SEED_IDS.classes[4] },
       ]);
     });
 
