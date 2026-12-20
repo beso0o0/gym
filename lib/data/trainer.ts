@@ -2,8 +2,8 @@ import "server-only";
 import { and, asc, count, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { bookings, gymClasses, ROLE, users, type GymClass } from "@/db/schema";
-import { AuthError, hasRole, type SessionUser } from "@/lib/auth";
+import { bookings, gymClasses, users, type GymClass } from "@/db/schema";
+import { AuthError, hasRole, STAFF_ROLES, type SessionUser } from "@/lib/auth";
 import { SCHEDULE_HORIZON_DAYS } from "./classes";
 import { DomainError } from "./errors";
 
@@ -24,8 +24,9 @@ export type TrainerClassItem = {
 
 const rosterSchema = z.array(z.string());
 
-function assertTrainer(viewer: SessionUser): void {
-  if (!hasRole(viewer, ROLE.TRAINER)) throw new AuthError("FORBIDDEN");
+/** TRAINER or ADMIN (an ADMIN can coach too). Every query below is still scoped to trainer_id = viewer.id. */
+function assertStaff(viewer: SessionUser): void {
+  if (!hasRole(viewer, ...STAFF_ROLES)) throw new AuthError("FORBIDDEN");
 }
 
 /** Class columns plus booked count and roster names, aggregated in the same statement (no N+1). */
@@ -59,7 +60,7 @@ export async function listTrainerClasses(
   viewer: SessionUser,
   now: Date = new Date(),
 ): Promise<{ upcoming: TrainerClassItem[]; past: TrainerClassItem[] }> {
-  assertTrainer(viewer);
+  assertStaff(viewer);
   const horizon = new Date(now.getTime() + SCHEDULE_HORIZON_DAYS * 86_400_000);
 
   const recentPast = db
@@ -86,7 +87,7 @@ export async function listTrainerClasses(
 
 /** One of the trainer's own classes. Another trainer's class (or an unknown id) -> NOT_FOUND. */
 export async function getTrainerClass(viewer: SessionUser, classId: string): Promise<TrainerClassItem> {
-  assertTrainer(viewer);
+  assertStaff(viewer);
   const [row] = await selectClassesWithRoster()
     .where(and(eq(gymClasses.id, classId), eq(gymClasses.trainerId, viewer.id)))
     .groupBy(gymClasses.id);

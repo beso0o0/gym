@@ -5,7 +5,7 @@ import { LogoutButton } from "./LogoutButton";
 
 /**
  * Shown when a signed-in user opens another role's portal (e.g. a TRAINER on /dashboard or a
- * MEMBER on /admin). Links to their own portal. Rendering this is UX, not authorization: every
+ * MEMBER on /staff). Links to their own portal. Rendering this is UX, not authorization: every
  * page and action checks the role on the server.
  */
 export function StaffPlaceholder({ user }: { user: SessionUser | null }) {

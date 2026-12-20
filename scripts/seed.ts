@@ -10,7 +10,8 @@ import { assertSeedTarget } from "./seed-guard";
 
 /**
  * Dev-only seed. Safe to run any number of times: it brings the demo data back to a known state.
- *   - Users: created once (never overwritten).
+ *   - Users: created once (never overwritten), except Mona's role, which is always set to ADMIN:
+ *     she is the gym owner and also coaches (one staff portal at /staff).
  *   - Nour's membership, the 8 classes and the 4 bookings: reset on every run, so the schedule is
  *     always in the future and cancelled/extra bookings from click-through testing are cleared.
  *   - It only ever touches rows with the fixed seed ids below (and bookings of the seeded members
@@ -20,9 +21,9 @@ import { assertSeedTarget } from "./seed-guard";
  */
 const DEV_SEED_PASSWORD = "GymDevPass123!";
 
+// ...0001 was the old admin@gym.local demo account; it is no longer seeded (an existing row is left alone).
 const SEED_IDS = {
-  admin: "10000000-0000-4000-8000-000000000001",
-  trainer: "10000000-0000-4000-8000-000000000002",
+  owner: "10000000-0000-4000-8000-000000000002", // Mona: owner (ADMIN) and coach
   memberNour: "10000000-0000-4000-8000-000000000003",
   memberKarim: "10000000-0000-4000-8000-000000000004",
   membershipNour: "20000000-0000-4000-8000-000000000001",
@@ -67,7 +68,7 @@ async function seed() {
       { startsAt: cairoWallTime(5, 11, 0), title: "Sunday Sweat", durationMin: 60, capacity: 20 },
     ].map((c, i) => ({
       id: SEED_IDS.classes[i],
-      trainerId: SEED_IDS.trainer,
+      trainerId: SEED_IDS.owner,
       title: c.title,
       startsAt: c.startsAt,
       endsAt: new Date(c.startsAt.getTime() + c.durationMin * MIN_MS),
@@ -76,11 +77,14 @@ async function seed() {
     }));
 
     await db.transaction(async (tx) => {
+      // Mona: the upsert sets only her role, so existing dev DBs are promoted; password and classes stay.
+      await tx
+        .insert(schema.users)
+        .values({ id: SEED_IDS.owner, email: "coach.mona@gym.local", name: "Mona Hassan", role: schema.ROLE.ADMIN, passwordHash })
+        .onConflictDoUpdate({ target: schema.users.id, set: { role: schema.ROLE.ADMIN } });
       await tx
         .insert(schema.users)
         .values([
-          { id: SEED_IDS.admin, email: "admin@gym.local", name: "Admin User", role: schema.ROLE.ADMIN, passwordHash },
-          { id: SEED_IDS.trainer, email: "coach.mona@gym.local", name: "Mona Hassan", role: schema.ROLE.TRAINER, passwordHash },
           { id: SEED_IDS.memberNour, email: "nour@gym.local", name: "Nour Adel", role: schema.ROLE.MEMBER, passwordHash },
           { id: SEED_IDS.memberKarim, email: "karim@gym.local", name: "Karim Tarek", role: schema.ROLE.MEMBER, passwordHash },
         ])
@@ -136,8 +140,8 @@ async function seed() {
       ]);
     });
 
-    console.log("Seeded dev data (reset to a known state): 4 users, Nour's plan, 8 classes, 4 bookings.");
-    console.log("Accounts: nour@gym.local (active plan), karim@gym.local (no plan), coach.mona@gym.local (trainer), admin@gym.local");
+    console.log("Seeded dev data (reset to a known state): 3 users, Nour's plan, 8 classes, 4 bookings.");
+    console.log("Accounts: nour@gym.local (active plan), karim@gym.local (no plan), coach.mona@gym.local (owner: ADMIN + coach)");
     console.log(`Local dev password for all of them: ${DEV_SEED_PASSWORD}`);
   } finally {
     await client.end();

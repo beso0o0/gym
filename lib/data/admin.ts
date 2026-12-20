@@ -33,7 +33,7 @@ export type AdminMemberRow = {
 /** What the freeze desk (TRAINER or ADMIN) sees: no email, plan or payment data. */
 export type FreezeDeskMemberRow = Pick<AdminMemberRow, "userId" | "name" | "state" | "membershipId" | "endsAt">;
 
-type MembersPage<Row> = { rows: Row[]; total: number; page: number; pageSize: number };
+export type MembersPage<Row> = { rows: Row[]; total: number; page: number; pageSize: number };
 
 function assertAdmin(viewer: SessionUser): void {
   if (!hasRole(viewer, ROLE.ADMIN)) throw new AuthError("FORBIDDEN");
@@ -127,7 +127,7 @@ export async function listAdminMembers(
 }
 
 /**
- * Freeze desk on /trainer (TRAINER or ADMIN): any MEMBER, same search and pagination as the admin
+ * Freeze desk on /staff for a TRAINER (TRAINER or ADMIN may call it): any MEMBER, same search and pagination as the admin
  * table (owner decision). Email is searchable but never returned.
  */
 export async function listFreezeDeskMembers(

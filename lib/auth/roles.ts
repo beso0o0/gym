@@ -24,3 +24,6 @@ export const FREEZE_MANAGER_ROLES = [ROLE.TRAINER, ROLE.ADMIN] as const satisfie
 export function canManageFreeze(user: SessionUser): boolean {
   return hasRole(user, ...FREEZE_MANAGER_ROLES);
 }
+
+/** Roles that use the staff portal (/staff). What each one sees there is decided on the server. */
+export const STAFF_ROLES = [ROLE.TRAINER, ROLE.ADMIN] as const satisfies readonly [Role, ...Role[]];

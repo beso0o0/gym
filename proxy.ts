@@ -30,7 +30,6 @@ export const config = {
     "/bookings/:path*",
     "/membership/:path*",
     "/check-in/:path*",
-    "/trainer/:path*",
-    "/admin/:path*",
+    "/staff/:path*",
   ],
 };
