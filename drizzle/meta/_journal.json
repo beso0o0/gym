@@ -29,6 +29,13 @@
       "when": 1796863619425,
       "tag": "0003_class_ends_at_not_null",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797680325636,
+      "tag": "0004_green_pestilence",
+      "breakpoints": true
     }
   ]
 }

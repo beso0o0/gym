@@ -15,7 +15,7 @@ import {
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 
 export const roleEnum = pgEnum("role", ["ADMIN", "TRAINER", "MEMBER"]);
-export const membershipStatusEnum = pgEnum("membership_status", ["active", "expired", "cancelled"]);
+export const membershipStatusEnum = pgEnum("membership_status", ["active", "expired", "cancelled", "frozen"]);
 export const bookingStatusEnum = pgEnum("booking_status", ["booked", "cancelled"]);
 export const classStatusEnum = pgEnum("class_status", ["scheduled", "cancelled"]);
 
@@ -54,6 +54,13 @@ export const memberships = pgTable(
     status: membershipStatusEnum("status").notNull().default("active"),
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
     endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    /**
+     * Set while status = 'frozen', null otherwise; unfreezing extends ends_at by the frozen time.
+     * Kept in step by the UPDATE WHERE clauses in lib/data/memberships.ts, not a CHECK: drizzle's
+     * migrator applies pending migrations in one transaction, and Postgres refuses to use an enum
+     * value in the transaction that added it.
+     */
+    frozenAt: timestamp("frozen_at", { withTimezone: true }),
   },
   (t) => [
     index("memberships_user_id_status_idx").on(t.userId, t.status),
@@ -127,6 +134,27 @@ export const idempotencyKeys = pgTable(
   ],
 );
 
+/** One row per accepted gate scan. token_nonce UNIQUE makes every QR token single-use. */
+export const checkIns = pgTable(
+  "check_ins",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    scannedBy: uuid("scanned_by")
+      .notNull()
+      .references(() => users.id),
+    checkedInAt: timestamp("checked_in_at", { withTimezone: true }).notNull().defaultNow(),
+    tokenNonce: text("token_nonce").notNull().unique(),
+  },
+  (t) => [
+    // Cooldown lookup (latest check-in per member); leading user_id also serves the FK.
+    index("check_ins_user_id_checked_in_at_idx").on(t.userId, t.checkedInAt),
+    index("check_ins_scanned_by_idx").on(t.scannedBy),
+  ],
+);
+
 export const ROLES = roleEnum.enumValues;
 export type Role = (typeof ROLES)[number];
 /** Use these constants instead of role string literals. */
@@ -137,3 +165,4 @@ export type Membership = typeof memberships.$inferSelect;
 export type GymClass = typeof gymClasses.$inferSelect;
 export type Booking = typeof bookings.$inferSelect;
 export type IdempotencyKey = typeof idempotencyKeys.$inferSelect;
+export type CheckIn = typeof checkIns.$inferSelect;
