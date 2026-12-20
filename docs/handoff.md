@@ -1,56 +1,66 @@
 # Handoff
 
 ## Branch
-feat/qr-checkin (from develop @ bd849eb). Uncommitted on purpose: the owner reviews and commits.
+feat/demo-ui (from develop @ 3305cf1). Uncommitted on purpose: the owner reviews and commits.
 
 ## Done
-- QR gate check-in. `/check-in` (MEMBER) shows a server-rendered QR code for a 60s HMAC-SHA256 token `{userId, exp, nonce}` and refreshes it 10s before expiry. Rotation: `GATE_TOKEN_SECRET_PREVIOUS` is accepted until `..._UNTIL`. Signatures are compared with `timingSafeEqual`.
-- `POST /api/gate/check-in` (TRAINER/ADMIN). Order: session, role, JSON/Origin checks, Zod body, rate limit, token, nonce (Redis `SET NX`), membership (cache, then Postgres), then cooldown and insert in one transaction under `pg_advisory_xact_lock` per member. `check_ins.token_nonce` is UNIQUE.
-- Memberships: new `frozen` status and `frozen_at`. ADMIN-only actions `freezeMembership`, `unfreezeMembership` (gives the frozen time back on `ends_at`) and `renewMembership`, with no UI. Migration `drizzle/0004_green_pestilence.sql`.
-- Redis (`lib/redis/`, ioredis):
-  - Fail-fast client: 200ms command timeout, no offline queue, 1 retry.
-  - Membership cache `gym:membership:<id>` (60s TTL). Every membership write calls `invalidateMembershipCache()` after commit. A generation counter stops an in-flight fill from re-caching a stale state.
-  - Rate limits: `MULTI INCR + PEXPIRE NX`, per staff and per IP (IP only when `GATE_TRUSTED_PROXY_HOPS` > 0). These fail OPEN.
-- Redis down: check-ins go through Postgres, and nonce, cooldown and concurrency guarantees still hold.
-- Env: `REDIS_URL` and `GATE_*` are in the Zod schema and `.env.example`. CI has a throwaway `GATE_TOKEN_SECRET`.
-- Tests: 132 in 14 files (new: gate-token, gate-check-in, gate-redis, membership-freeze). Tests use Redis DB 15.
-- Approved outside the original file list: `lib/actions/memberships.ts`, the `proxy.ts` matcher, the AppShell nav link, `ci.yml`. New dependencies: ioredis, qrcode, @types/qrcode.
+- Staff portals:
+  - `/trainer` (TRAINER): own classes for the next 28 days plus the 20 most recent past, booked/capacity, roster names only. One query per view.
+  - `/trainer/classes/[classId]`: another trainer's class → 404.
+  - `/admin` (ADMIN): members table (state, plan, end date; 25 per page; Zod-validated search) with Freeze / Unfreeze / Renew wired to the existing actions. Also a live gate scanner (paste a token → existing `POST /api/gate/check-in`) and a "Payments to review" card.
+- Routing:
+  - After login, `/` redirects by role (MEMBER `/dashboard`, TRAINER `/trainer`, ADMIN `/admin`), using `lib/ui/portal.ts` (`homePathFor`, `getPortalGate`).
+  - The staff placeholder links to the user's own portal. `AppShell` gets a `portal` prop. The proxy matcher adds `/trainer` and `/admin`.
+- `/check-in`: a "Copy token" button (the action now also returns the token the QR encodes).
+- Stripe renewal (test mode):
+  - `/membership` Renew button: one UUID per attempt, reused on retry.
+  - Action `startRenewalCheckout` (MEMBER) takes only that key. Membership comes from the session, the price from `STRIPE_PRICE_ID`, and each renewal adds 30 days.
+  - Duplicate protection: an advisory lock per (user, key), UNIQUE (user, key), and the Stripe idempotency key `renewal:<user>:<key>`.
+- Webhook `POST /api/stripe/webhook`:
+  - Verifies the signature over the raw body.
+  - Ignores sessions that are not in `payments` (the sandbox is shared).
+  - Dedupes on the `stripe_events` PK inside the same transaction, then locks the payment `FOR UPDATE` and extends `ends_at` from max(now, ends_at) once.
+  - Frozen or cancelled membership, or an amount mismatch: paid, not applied, `review_reason` set.
+  - The cache is invalidated after commit.
+- Migration `drizzle/0005_rainy_hercules.sql` (additive): `payment_status` enum, `payments`, `stripe_events`.
+- Renewal window (`lib/payments/renewal-window.ts`, `RENEWAL_WINDOW_DAYS = 3`): checkout only in the last 3 days or once expired (`RENEWAL_NOT_OPEN`). The webhook re-checks it at apply time; a second paid renewal is flagged `already_renewed`. One pending checkout per membership (per-user lock + partial unique index; stale past Stripe `expires_at` is closed). /membership shows "Renewal opens on …".
+- Migration `drizzle/0006_ambiguous_dragon_lord.sql`: `payments.expires_at` (backfilled created_at + 24h), older duplicate pending rows set to `expired`, partial unique index, `already_renewed` added to the CHECK.
+- Unexpected action errors log only the class plus Stripe `type`/`code` (`describeUnexpectedError`).
+- Env: `STRIPE_SECRET_KEY` (sk_test_ outside production), `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID` (price_) are in the Zod schema and `.env.example`. CI has fake values. The new dependency is `stripe` 23.4.0.
+- Tests: 163 in 18 files. New files: trainer-portal, admin-portal, payments-checkout and stripe-webhook. Test workers force fake Stripe values, and the Stripe client is a fake (no network).
 
 ## Pending
-- Owner sets `GATE_TOKEN_SECRET` (32+ chars) in `.env`. Until then lib/env fails at startup and in tests.
-- Owner runs `pnpm db:migrate` on the dev DB. Not run here; only the test DB was migrated.
-- Audit lows still open:
-  - The Origin check may reject legitimate requests behind a reverse proxy.
-  - Token minting has no rate limit.
-  - The renew date has no upper bound.
-  - The gate data functions take ids, not a SessionUser.
-- No staff scanner UI yet: scans are made via fetch/curl from a staff session.
-- `feat/auth-hardening` items from earlier (login rate limit etc.) are unchanged.
+- **Owner: set `STRIPE_PRICE_ID` to a one-time Price ID.** The current `price_` value is a recurring (monthly) price, which Checkout `mode: "payment"` rejects.
+- Owner runs `pnpm db:migrate` on the dev DB to apply 0006 (0005 is applied).
+- Audit findings to fix:
+  - medium: no rate limit or cap on checkout creation, and the transaction holds a DB connection during the Stripe call.
+  - lows: event fields not Zod-parsed; no `livemode` check; an event racing the checkout commit is dropped; no upper bound on the renew date; Copy token should be hidden in production.
+- Older lows still open: gate data functions take ids; the Origin check behind a proxy; no rate limit on token minting.
 
 ## Known issues
-- TRAINER can check in any member and sees their name, by design (the gate device). This is a documented exception to "assigned members only".
-- Per-IP rate limit is off at the default `GATE_TRUSTED_PROXY_HOPS=0`: route handlers don't expose the socket IP.
-- Membership is checked just before the check-in transaction, not inside it. A freeze committing in that window of milliseconds still admits one scan.
-- After a Docker restart Postgres needs ~15s; global-setup retries. `pnpm build` needs network (next/font/google).
+- A paid but unapplied renewal (frozen, cancelled, mismatch) is only listed on /admin. There is no refund or apply action yet.
+- A TRAINER can scan any member at the gate (documented exception from phase 3).
+- Approved scope exceptions: `lib/ui/portal.ts`, plus the `payments.checkout_url` and `review_reason` columns.
 - Git Bash: prefix `git show <rev>:path` with `MSYS_NO_PATHCONV=1`.
 
 ## Quality gates
 - pnpm lint: pass
 - pnpm typecheck: pass
-- pnpm test: pass (14 files, 132 tests)
-- pnpm build: pass (`/check-in` Partial Prerender, `/api/gate/check-in` dynamic)
+- pnpm test: pass (20 files, 175 tests)
+- pnpm build: pass, not rerun after the renewal-window change (`/admin`, `/trainer`, `/trainer/classes/[classId]` Partial Prerender; `/api/stripe/webhook` dynamic)
+- Latest run used `.env` directly (no override).
 
 ## Manual test checklist
-- [ ] Set `GATE_TOKEN_SECRET` in `.env`, then run `pnpm db:migrate`, `pnpm db:seed` and `pnpm dev`.
-- [ ] Sign in as nour@gym.local in Incognito or on a phone. On /check-in the QR shows a countdown and refreshes before 0s.
-- [ ] In a second browser, sign in as coach.mona@gym.local (TRAINER). Decode the QR with any scanner app, then in DevTools run `fetch('/api/gate/check-in',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:'<token>'})}).then(r=>r.json())`. Expect `{ok:true, member:{name}}`.
-- [ ] Repeat the same fetch, with the same token: expect REPLAYED (409). A new token within 5 min: expect COOLDOWN.
-- [ ] Wait 60s+ and use a stale token: expect EXPIRED. Change one character of a token: expect INVALID_TOKEN.
-- [ ] Forbidden role: run the same fetch from nour's (MEMBER) session, expect 403. Signed out, expect 401. Nothing is written to `check_ins`.
-- [ ] IDOR: the body accepts only `{token}`. Sending an added `userId` gives 400 INVALID_TOKEN.
-- [ ] Freeze in the DB (`update memberships set status='frozen', frozen_at=now() where ...`), then scan with a fresh token. A raw DB edit skips invalidation, so expect ok for up to 60s (cache TTL), then FROZEN. (Through `freezeMembership` the next scan is FROZEN immediately; tests cover this.)
-- [ ] Run `docker compose stop redis`, then scan with a fresh token: ok in under 1s, no Redis text in the response, one warning in the server log. Replaying gives REPLAYED. Run `docker compose start redis` afterwards.
-- [ ] Concurrency: fire two fetches with two fresh tokens for the same member in `Promise.all`: exactly one is ok and the other is COOLDOWN.
+- [ ] Set a `price_` ID in `.env`, then run `pnpm db:migrate`, `pnpm db:seed` and `pnpm dev`. Use Incognito per role.
+- [ ] Sign in as coach.mona@gym.local → lands on /trainer. Only Mona's classes appear, names only. Open one of Omar's class URLs (or edit the id) → 404.
+- [ ] Sign in as admin@gym.local → lands on /admin. Search "nour". Freeze Nour. As Nour on /check-in, "Copy token"; paste it in the scanner → FROZEN. Unfreeze, then paste a fresh token → ✓ Nour Adel. Paste the same token again → REPLAYED.
+- [ ] Forbidden role: Nour opens /admin or /trainer → "another portal" card, no data. Mona opens /admin → same. Signed out → /login.
+- [ ] Invalid input: `/admin?page=0` or a 101-character `q` → notice, full list. `/trainer/classes/not-a-uuid` → 404.
+- [ ] Run `stripe listen --forward-to localhost:3000/api/stripe/webhook`, and make sure `STRIPE_WEBHOOK_SECRET` matches the whsec it prints.
+- [ ] As Nour on /membership, double-click "Renew membership" → one Checkout page. Pay with 4242 4242 4242 4242. Stripe shows one payment, and `payments` has one row.
+- [ ] Back on /membership: the banner shows, and after refresh `ends_at` is +30 days. The redirect alone changes nothing (check the DB before the webhook arrives).
+- [ ] Run `stripe events resend <evt_id>` → 200 and no second extension (`ends_at` unchanged).
+- [ ] Freeze Nour, renew and pay → not extended. /admin "Payments to review" lists it as "Membership was frozen".
 
 ## Next step
-Owner: set `GATE_TOKEN_SECRET`, run the manual checklist, review and commit `feat/qr-checkin`, then open the PR into develop.
+Owner: set a one-time `STRIPE_PRICE_ID`, run `pnpm db:migrate`, run the manual checklist, review and commit `feat/demo-ui`, then open the PR into develop. After that, fix the medium audit finding (rate limit on checkout creation).

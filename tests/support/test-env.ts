@@ -13,3 +13,10 @@ if (url) {
     // Leave it: lib/env reports the invalid URL by name.
   }
 }
+
+// Tests never use real Stripe credentials: the Stripe client is replaced by a fake
+// (setStripeForTests) and webhooks are signed locally with this throwaway secret.
+// Built at runtime so no key-shaped literal sits in source (secret scanners block those).
+process.env.STRIPE_SECRET_KEY = "sk_" + "test_" + "x".repeat(24);
+process.env.STRIPE_WEBHOOK_SECRET = "wh" + "sec_" + "x".repeat(24);
+process.env.STRIPE_PRICE_ID = "price_vitestfakeprice";

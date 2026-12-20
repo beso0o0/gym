@@ -105,3 +105,10 @@ export async function memberWithPlan(name = "member") {
   await makeMembership(user.id);
   return { user, jar: await signedInAs(user) };
 }
+
+/** A MEMBER whose active plan ends in `daysLeft` days (default 2: inside the renewal window), signed in. */
+export async function memberInRenewalWindow(name = "member", daysLeft = 2) {
+  const user = await makeUser("MEMBER", name);
+  const plan = await makeMembership(user.id, { endsAt: new Date(Date.now() + daysLeft * DAY) });
+  return { user, plan, jar: await signedInAs(user) };
+}

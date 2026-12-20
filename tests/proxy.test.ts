@@ -38,13 +38,21 @@ describe("proxy (convenience redirects only)", () => {
     expect(passesThrough(res)).toBe(true);
   });
 
-  it("only covers the member pages, not /login, /register or /", () => {
+  it("covers the member and staff portals, not /login, /register, / or the Stripe webhook", () => {
     expect(config.matcher).toEqual([
       "/dashboard/:path*",
       "/classes/:path*",
       "/bookings/:path*",
       "/membership/:path*",
       "/check-in/:path*",
+      "/trainer/:path*",
+      "/admin/:path*",
     ]);
+  });
+
+  it("redirects signed-out visitors away from the staff portals too", () => {
+    expect(isRedirectToLogin(proxy(request("/trainer")))).toBe(true);
+    expect(isRedirectToLogin(proxy(request("/admin?q=nour")))).toBe(true);
+    expect(isRedirectToLogin(proxy(request("/trainer/classes/abc")))).toBe(true);
   });
 });
