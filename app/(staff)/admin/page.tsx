@@ -124,6 +124,9 @@ async function AdminContent({ searchParams }: { searchParams: SearchParams }) {
                       </td>
                       <td className="py-3 pr-4">
                         <StatusBadge label={row.state} tone={STATE_TONE[row.state]} />
+                        {row.state === "frozen" && row.frozenByName && (
+                          <p className="mt-1 text-xs text-volt-muted">Frozen by {row.frozenByName}</p>
+                        )}
                       </td>
                       <td className="py-3 pr-4 capitalize text-volt-text">{row.plan ?? "—"}</td>
                       <td className="py-3 pr-4 text-volt-text">{row.endsAt ? formatFullDate(row.endsAt) : "—"}</td>

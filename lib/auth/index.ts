@@ -3,7 +3,7 @@ import type { Role } from "@/db/schema";
 import { AuthError, hasRole, type SessionUser } from "./roles";
 import { readSessionToken, validateSessionToken } from "./session";
 
-export { AuthError, hasRole, type SessionUser } from "./roles";
+export { AuthError, canManageFreeze, FREEZE_MANAGER_ROLES, hasRole, type SessionUser } from "./roles";
 
 /** The signed-in user, or null. Reads and validates the session cookie on every call. */
 export async function getCurrentUser(): Promise<SessionUser | null> {

@@ -1,9 +1,10 @@
 import "server-only";
 import { and, asc, desc, eq, ilike, isNotNull, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { db } from "@/db";
 import { memberships, payments, ROLE, users, type Membership, type Payment } from "@/db/schema";
-import { AuthError, hasRole, type SessionUser } from "@/lib/auth";
+import { AuthError, canManageFreeze, hasRole, type SessionUser } from "@/lib/auth";
 
 export const ADMIN_MEMBERS_PAGE_SIZE = 25;
 
@@ -25,7 +26,14 @@ export type AdminMemberRow = {
   membershipId: Membership["id"] | null;
   plan: Membership["plan"] | null;
   endsAt: Membership["endsAt"] | null;
+  /** Name of the staff user who froze the current plan; null unless state is frozen (or unknown). */
+  frozenByName: string | null;
 };
+
+/** What the freeze desk (TRAINER or ADMIN) sees: no email, plan or payment data. */
+export type FreezeDeskMemberRow = Pick<AdminMemberRow, "userId" | "name" | "state" | "membershipId" | "endsAt">;
+
+type MembersPage<Row> = { rows: Row[]; total: number; page: number; pageSize: number };
 
 function assertAdmin(viewer: SessionUser): void {
   if (!hasRole(viewer, ROLE.ADMIN)) throw new AuthError("FORBIDDEN");
@@ -39,13 +47,11 @@ export function likeContains(term: string): string {
 /**
  * Every MEMBER with the membership that best describes them now: an active one covering now
  * first, otherwise the latest by ends_at. One statement (LATERAL join), 25 per page.
+ * Shared by the admin table and the freeze desk; callers check the role and pick the columns.
  */
-export async function listAdminMembers(
-  viewer: SessionUser,
-  query: AdminMembersQuery,
-): Promise<{ rows: AdminMemberRow[]; total: number; page: number; pageSize: number }> {
-  assertAdmin(viewer);
+async function queryMembers(query: AdminMembersQuery): Promise<MembersPage<AdminMemberRow>> {
   const page = query.page ?? 1;
+  const frozenByUser = alias(users, "frozen_by_user");
 
   const current = db
     .select({
@@ -53,6 +59,7 @@ export async function listAdminMembers(
       plan: memberships.plan,
       status: memberships.status,
       endsAt: memberships.endsAt,
+      frozenBy: memberships.frozenBy,
     })
     .from(memberships)
     .where(eq(memberships.userId, users.id))
@@ -82,10 +89,12 @@ export async function listAdminMembers(
         when ${current.status} = 'active' and ${current.endsAt} <= now() then 'expired'
         else ${current.status}::text
       end`,
+      frozenByName: sql<string | null>`case when ${current.status} = 'frozen' then ${frozenByUser.name} end`,
       total: sql<number>`(count(*) over())::int`,
     })
     .from(users)
     .leftJoinLateral(current, sql`true`)
+    .leftJoin(frozenByUser, eq(frozenByUser.id, current.frozenBy))
     .where(and(...filters))
     .orderBy(asc(users.name), asc(users.id))
     .limit(ADMIN_MEMBERS_PAGE_SIZE)
@@ -100,10 +109,42 @@ export async function listAdminMembers(
       membershipId: r.membershipId,
       plan: r.plan,
       endsAt: r.endsAt,
+      frozenByName: r.frozenByName,
     })),
     total: rows[0]?.total ?? 0,
     page,
     pageSize: ADMIN_MEMBERS_PAGE_SIZE,
+  };
+}
+
+/** ADMIN members table. */
+export async function listAdminMembers(
+  viewer: SessionUser,
+  query: AdminMembersQuery,
+): Promise<MembersPage<AdminMemberRow>> {
+  assertAdmin(viewer);
+  return queryMembers(query);
+}
+
+/**
+ * Freeze desk on /trainer (TRAINER or ADMIN): any MEMBER, same search and pagination as the admin
+ * table (owner decision). Email is searchable but never returned.
+ */
+export async function listFreezeDeskMembers(
+  viewer: SessionUser,
+  query: AdminMembersQuery,
+): Promise<MembersPage<FreezeDeskMemberRow>> {
+  if (!canManageFreeze(viewer)) throw new AuthError("FORBIDDEN");
+  const result = await queryMembers(query);
+  return {
+    ...result,
+    rows: result.rows.map((r) => ({
+      userId: r.userId,
+      name: r.name,
+      state: r.state,
+      membershipId: r.membershipId,
+      endsAt: r.endsAt,
+    })),
   };
 }
 

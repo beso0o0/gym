@@ -62,13 +62,39 @@ export const memberships = pgTable(
      * value in the transaction that added it.
      */
     frozenAt: timestamp("frozen_at", { withTimezone: true }),
+    /** Staff user who froze the plan; set with frozen_at, cleared on unfreeze (history: membership_events). */
+    frozenBy: uuid("frozen_by").references(() => users.id),
   },
   (t) => [
     index("memberships_user_id_status_idx").on(t.userId, t.status),
+    index("memberships_frozen_by_idx").on(t.frozenBy),
     // At most one current (active or frozen) plan per user. Lapsed plans keep status 'active' until a
     // new plan starts: startMembershipInTx marks them 'expired' first (lib/data/memberships.ts).
     uniqueIndex("memberships_one_current_per_user").on(t.userId).where(sql`${t.status} in ('active', 'frozen')`),
     check("memberships_ends_after_starts", sql`${t.endsAt} > ${t.startsAt}`),
+  ],
+);
+
+export const membershipEventActionEnum = pgEnum("membership_event_action", ["freeze", "unfreeze"]);
+
+/** Audit trail: one row per freeze/unfreeze, written in the same transaction as the status change. */
+export const membershipEvents = pgTable(
+  "membership_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    membershipId: uuid("membership_id")
+      .notNull()
+      .references(() => memberships.id),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id),
+    action: membershipEventActionEnum("action").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // History of one membership, newest last; leading membership_id also serves the FK.
+    index("membership_events_membership_id_created_at_idx").on(t.membershipId, t.createdAt),
+    index("membership_events_actor_id_idx").on(t.actorId),
   ],
 );
 
@@ -243,6 +269,7 @@ export const ROLE = Object.fromEntries(ROLES.map((r) => [r, r])) as { readonly [
 export type User = typeof users.$inferSelect;
 export type Session = typeof sessions.$inferSelect;
 export type Membership = typeof memberships.$inferSelect;
+export type MembershipEvent = typeof membershipEvents.$inferSelect;
 export type GymClass = typeof gymClasses.$inferSelect;
 export type Booking = typeof bookings.$inferSelect;
 export type IdempotencyKey = typeof idempotencyKeys.$inferSelect;

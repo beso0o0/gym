@@ -88,19 +88,18 @@ describe("membership freeze / unfreeze / renew", () => {
     expect(results.filter((r) => !r.ok && r.error === "INVALID_STATE")).toHaveLength(4);
   });
 
-  it("MEMBER (even the owner) and TRAINER are FORBIDDEN; nothing changes", async () => {
+  it("MEMBER (even the owner) is FORBIDDEN for freeze/unfreeze/renew; TRAINER for renew; nothing changes", async () => {
     const owner = await makeUser("MEMBER");
     const m = await makeMembership(owner.id);
-    const jars = [await signedInAs(owner), await signedInAs(await makeUser("TRAINER"))];
+    const memberJar = await signedInAs(owner);
+    const trainerJar = await signedInAs(await makeUser("TRAINER"));
     const later = new Date(Date.now() + 90 * DAY).toISOString();
+    const forbidden = { ok: false, error: "FORBIDDEN" };
 
-    for (const jar of jars) {
-      expect(await as(jar, () => freezeMembership({ membershipId: m.id }))).toEqual({ ok: false, error: "FORBIDDEN" });
-      expect(await as(jar, () => unfreezeMembership({ membershipId: m.id }))).toEqual({ ok: false, error: "FORBIDDEN" });
-      expect(await as(jar, () => renewMembership({ membershipId: m.id, endsAt: later }))).toEqual({
-        ok: false,
-        error: "FORBIDDEN",
-      });
+    expect(await as(memberJar, () => freezeMembership({ membershipId: m.id }))).toEqual(forbidden);
+    expect(await as(memberJar, () => unfreezeMembership({ membershipId: m.id }))).toEqual(forbidden);
+    for (const jar of [memberJar, trainerJar]) {
+      expect(await as(jar, () => renewMembership({ membershipId: m.id, endsAt: later }))).toEqual(forbidden);
     }
     expect(await reload(m.id)).toEqual(m);
   });
