@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { checkIns } from "@/db/schema";
+import { checkIns, memberships } from "@/db/schema";
 import { gateCooldownSeconds } from "@/lib/gate/config";
 import { anonymous, gateTokenFor, makeMembership, makeUser, memberWithPlan, scan, signedInAs } from "./helpers";
 
@@ -42,7 +42,8 @@ describe("POST /api/gate/check-in: authorization", () => {
 
     const res = await scan(jar, { token: gateTokenFor(user.id) });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, member: { name: "nour" } });
+    const [plan] = await db.select().from(memberships).where(eq(memberships.userId, user.id));
+    expect(res.body).toEqual({ ok: true, member: { name: "nour" }, membership: { endsAt: plan.endsAt.toISOString() } });
     expect(res.text).not.toContain(user.id); // no ids or emails in the response
     expect(res.text).not.toContain(user.email);
 

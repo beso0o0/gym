@@ -1,66 +1,62 @@
 # Handoff
 
 ## Branch
-feat/demo-ui (from develop @ 3305cf1). Uncommitted on purpose: the owner reviews and commits.
+feat/trainer-scanner (from develop @ b71d773). Uncommitted on purpose: the owner reviews and commits.
 
 ## Done
-- Staff portals:
-  - `/trainer` (TRAINER): own classes for the next 28 days plus the 20 most recent past, booked/capacity, roster names only. One query per view.
-  - `/trainer/classes/[classId]`: another trainer's class → 404.
-  - `/admin` (ADMIN): members table (state, plan, end date; 25 per page; Zod-validated search) with Freeze / Unfreeze / Renew wired to the existing actions. Also a live gate scanner (paste a token → existing `POST /api/gate/check-in`) and a "Payments to review" card.
-- Routing:
-  - After login, `/` redirects by role (MEMBER `/dashboard`, TRAINER `/trainer`, ADMIN `/admin`), using `lib/ui/portal.ts` (`homePathFor`, `getPortalGate`).
-  - The staff placeholder links to the user's own portal. `AppShell` gets a `portal` prop. The proxy matcher adds `/trainer` and `/admin`.
-- `/check-in`: a "Copy token" button (the action now also returns the token the QR encodes).
-- Stripe renewal (test mode):
-  - `/membership` Renew button: one UUID per attempt, reused on retry.
-  - Action `startRenewalCheckout` (MEMBER) takes only that key. Membership comes from the session, the price from `STRIPE_PRICE_ID`, and each renewal adds 30 days.
-  - Duplicate protection: an advisory lock per (user, key), UNIQUE (user, key), and the Stripe idempotency key `renewal:<user>:<key>`.
-- Webhook `POST /api/stripe/webhook`:
-  - Verifies the signature over the raw body.
-  - Ignores sessions that are not in `payments` (the sandbox is shared).
-  - Dedupes on the `stripe_events` PK inside the same transaction, then locks the payment `FOR UPDATE` and extends `ends_at` from max(now, ends_at) once.
-  - Frozen or cancelled membership, or an amount mismatch: paid, not applied, `review_reason` set.
-  - The cache is invalidated after commit.
-- Migration `drizzle/0005_rainy_hercules.sql` (additive): `payment_status` enum, `payments`, `stripe_events`.
-- Renewal window (`lib/payments/renewal-window.ts`, `RENEWAL_WINDOW_DAYS = 3`): checkout only in the last 3 days or once expired (`RENEWAL_NOT_OPEN`). The webhook re-checks it at apply time; a second paid renewal is flagged `already_renewed`. One pending checkout per membership (per-user lock + partial unique index; stale past Stripe `expires_at` is closed). /membership shows "Renewal opens on …".
-- Migration `drizzle/0006_ambiguous_dragon_lord.sql`: `payments.expires_at` (backfilled created_at + 24h), older duplicate pending rows set to `expired`, partial unique index, `already_renewed` added to the CHECK.
-- Unexpected action errors log only the class plus Stripe `type`/`code` (`describeUnexpectedError`).
-- Env: `STRIPE_SECRET_KEY` (sk_test_ outside production), `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID` (price_) are in the Zod schema and `.env.example`. CI has fake values. The new dependency is `stripe` 23.4.0.
-- Tests: 163 in 18 files. New files: trainer-portal, admin-portal, payments-checkout and stripe-webhook. Test workers force fake Stripe values, and the Stripe client is a fake (no network).
+- `/trainer` has a "Gate scanner" panel. It comes first on mobile and sits in the right column on xl.
+  - It reuses the one scanner component, moved to `components/gate/GateScanner.tsx`. `/admin` only changed its import.
+  - There is still one fetch, to the existing `POST /api/gate/check-in`. No gate logic in the UI.
+- Successful scan response: `{ ok: true, member: { name }, membership: { endsAt } }`, with `endsAt` as an ISO string.
+  - Before: `{ ok: true, member: { name } }`.
+  - `endsAt` comes from the membership state the gate already loads (cache, then Postgres). No extra query.
+  - The cache already stored `endsAt`, so the cache type, TTL and generation counter are unchanged.
+- Error responses are unchanged: `{ ok: false, error }` only.
+- Scanner UI on both portals shows "✓ Name — valid until Feb 18, 2027 (32 days left)".
+  - Days left = ceil of 24-hour periods.
+  - Warning style plus a "Renewal due soon" line when `ends_at - now <= RENEWAL_WINDOW_DAYS` days, the same comparison as `renewalWindow()`.
+  - The client parses the response with `gateResultSchema`.
+- Trainers stay read-only: `/trainer` renders no Freeze, Unfreeze or Renew. The actions remain `requireRole(ADMIN)`, untouched.
+- Tests: new `tests/trainer-scanner.test.ts`:
+  - TRAINER and ADMIN success shape.
+  - All 7 gate errors carry no name or date.
+  - Same `endsAt` from Postgres, the cache hit, and Redis down.
+  - Freeze makes the next scan FROZEN immediately.
+  - TRAINER freeze, unfreeze and renew are FORBIDDEN, with the DB and the gate view unchanged.
+  - Updated the shape assertions in `gate-check-in` and `gate-redis`.
+  - Mutation-checked: reverting the response line fails 4 of the 5 new tests.
 
 ## Pending
-- **Owner: set `STRIPE_PRICE_ID` to a one-time Price ID.** The current `price_` value is a recurring (monthly) price, which Checkout `mode: "payment"` rejects.
-- Owner runs `pnpm db:migrate` on the dev DB to apply 0006 (0005 is applied).
-- Audit findings to fix:
-  - medium: no rate limit or cap on checkout creation, and the transaction holds a DB connection during the Stripe call.
-  - lows: event fields not Zod-parsed; no `livemode` check; an event racing the checkout commit is dropped; no upper bound on the renew date; Copy token should be hidden in production.
-- Older lows still open: gate data functions take ids; the Origin check behind a proxy; no rate limit on token minting.
+- Owner: review and commit, then open the PR into develop.
+- Not done this session: a manual browser check of /trainer and /admin.
+- No warning color token exists (`docs/DESIGN_SYSTEM.md`: "no warning color yet"). The scanner uses Tailwind `amber-*` locally. Adding a `volt-warning` token needs `globals.css` and the design doc, both outside this task.
+- Carried over, not re-verified this session:
+  - Set a one-time `STRIPE_PRICE_ID`; apply migration 0006 on the dev DB.
+  - Medium audit finding: rate limit or cap on checkout creation.
+  - Older lows: event fields not Zod-parsed, no `livemode` check, Copy token visible in production, the Origin check behind a proxy, no rate limit on token minting.
 
 ## Known issues
-- A paid but unapplied renewal (frozen, cancelled, mismatch) is only listed on /admin. There is no refund or apply action yet.
-- A TRAINER can scan any member at the gate (documented exception from phase 3).
-- Approved scope exceptions: `lib/ui/portal.ts`, plus the `payments.checkout_url` and `review_reason` columns.
+- A TRAINER can scan any member at the gate (documented phase-3 exception), and now also sees that member's end date.
+- The `endsAt` shown can be stale by milliseconds (concurrent renew or freeze), or for up to 60s if an invalidation was lost while Redis was down. Display only; the access decision is unchanged.
+- Days left counts 24-hour periods. The member dashboard counts Cairo calendar days, so the two can differ by 1 near midnight.
 - Git Bash: prefix `git show <rev>:path` with `MSYS_NO_PATHCONV=1`.
 
 ## Quality gates
 - pnpm lint: pass
 - pnpm typecheck: pass
-- pnpm test: pass (20 files, 175 tests)
-- pnpm build: pass, not rerun after the renewal-window change (`/admin`, `/trainer`, `/trainer/classes/[classId]` Partial Prerender; `/api/stripe/webhook` dynamic)
-- Latest run used `.env` directly (no override).
+- pnpm test: pass (21 files, 180 tests)
+- pnpm build: pass (`/trainer` and `/admin` Partial Prerender, `/api/gate/check-in` dynamic)
 
 ## Manual test checklist
-- [ ] Set a `price_` ID in `.env`, then run `pnpm db:migrate`, `pnpm db:seed` and `pnpm dev`. Use Incognito per role.
-- [ ] Sign in as coach.mona@gym.local → lands on /trainer. Only Mona's classes appear, names only. Open one of Omar's class URLs (or edit the id) → 404.
-- [ ] Sign in as admin@gym.local → lands on /admin. Search "nour". Freeze Nour. As Nour on /check-in, "Copy token"; paste it in the scanner → FROZEN. Unfreeze, then paste a fresh token → ✓ Nour Adel. Paste the same token again → REPLAYED.
-- [ ] Forbidden role: Nour opens /admin or /trainer → "another portal" card, no data. Mona opens /admin → same. Signed out → /login.
-- [ ] Invalid input: `/admin?page=0` or a 101-character `q` → notice, full list. `/trainer/classes/not-a-uuid` → 404.
-- [ ] Run `stripe listen --forward-to localhost:3000/api/stripe/webhook`, and make sure `STRIPE_WEBHOOK_SECRET` matches the whsec it prints.
-- [ ] As Nour on /membership, double-click "Renew membership" → one Checkout page. Pay with 4242 4242 4242 4242. Stripe shows one payment, and `payments` has one row.
-- [ ] Back on /membership: the banner shows, and after refresh `ends_at` is +30 days. The redirect alone changes nothing (check the DB before the webhook arrives).
-- [ ] Run `stripe events resend <evt_id>` → 200 and no second extension (`ends_at` unchanged).
-- [ ] Freeze Nour, renew and pay → not extended. /admin "Payments to review" lists it as "Membership was frozen".
+- [ ] `pnpm db:seed`, `pnpm dev`. Use one Incognito window per role.
+- [ ] As Nour on /check-in, "Copy token". As coach.mona on /trainer, paste it → "✓ Nour Adel — valid until <date> (N days left)".
+- [ ] Paste the same token again → "Code already used (REPLAYED)", with no name or date.
+- [ ] As admin on /admin, freeze Nour. Mona pastes a fresh token → "Membership frozen (FROZEN)", with no name or date. Unfreeze, and a fresh token is accepted.
+- [ ] /trainer shows no Freeze, Unfreeze or Renew controls or member table. The admin scanner shows the same success line.
+- [ ] A member whose plan ends in 3 days or fewer → amber style plus "Renewal due soon". More than 3 days → green.
+- [ ] Forbidden role: Nour POSTs to `/api/gate/check-in` → 403 FORBIDDEN. Signed out → 401. Nour opens /trainer → "another portal" card.
+- [ ] Invalid input: garbage token → INVALID_TOKEN. An extra body field or non-JSON → 400. Nothing recorded.
+- [ ] Concurrency: two staff scan the same member at once → one check-in, one COOLDOWN or REPLAYED.
 
 ## Next step
-Owner: set a one-time `STRIPE_PRICE_ID`, run `pnpm db:migrate`, run the manual checklist, review and commit `feat/demo-ui`, then open the PR into develop. After that, fix the medium audit finding (rate limit on checkout creation).
+Owner: run the manual checklist above, review and commit `feat/trainer-scanner`, then open the PR into develop.

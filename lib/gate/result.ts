@@ -11,9 +11,16 @@ export const GATE_ERRORS = [
 ] as const;
 export type GateError = (typeof GATE_ERRORS)[number];
 
-/** The gate endpoint's response body for an authorised staff request. */
+/**
+ * The gate endpoint's response body for an authorised staff request. Only a successful scan carries
+ * member data (name and plan end date, ISO string); errors carry the code alone.
+ */
 export const gateResultSchema = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true), member: z.object({ name: z.string() }) }),
+  z.object({
+    ok: z.literal(true),
+    member: z.object({ name: z.string() }),
+    membership: z.object({ endsAt: z.iso.datetime() }),
+  }),
   z.object({ ok: z.literal(false), error: z.enum(GATE_ERRORS) }),
 ]);
 export type GateResult = z.infer<typeof gateResultSchema>;

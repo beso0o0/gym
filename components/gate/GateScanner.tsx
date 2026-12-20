@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import type { GateError } from "@/lib/gate/result";
+import { gateResultSchema, type GateError } from "@/lib/gate/result";
+import { RENEWAL_WINDOW_DAYS } from "@/lib/payments/renewal-window";
+import { formatDaysLeft, formatFullDate } from "@/lib/ui/dates";
 
 type ScanError = GateError | "UNAUTHENTICATED" | "FORBIDDEN" | "INTERNAL";
 
@@ -18,11 +20,29 @@ const LABELS: Record<ScanError, string> = {
   INTERNAL: "Gate error: try again",
 };
 
-type Outcome = { ok: true; name: string } | { ok: false; label: string; code: string };
+const DAY_MS = 86_400_000;
+
+type Outcome =
+  | { ok: true; name: string; endsAt: Date }
+  | { ok: false; label: string; code: string };
+
+/**
+ * Display only. Same comparison as renewalWindow(): the warning shows exactly while the member can
+ * renew (ends_at - now <= RENEWAL_WINDOW_DAYS days).
+ */
+function validity(endsAt: Date, now: Date): { text: string; warn: boolean } {
+  const msLeft = endsAt.getTime() - now.getTime();
+  const daysLeft = Math.ceil(msLeft / DAY_MS);
+  return {
+    text: `valid until ${formatFullDate(endsAt)} (${formatDaysLeft(daysLeft)})`,
+    warn: msLeft <= RENEWAL_WINDOW_DAYS * DAY_MS,
+  };
+}
 
 /**
  * Paste a member's check-in token and send it to the EXISTING POST /api/gate/check-in, exactly as
  * a gate device would. No gate logic here: the route decides and this only shows the answer.
+ * Shared by /admin and /trainer; it offers no membership actions.
  */
 export function GateScanner() {
   const [token, setToken] = useState("");
@@ -42,15 +62,15 @@ export function GateScanner() {
         body: JSON.stringify({ token: value }),
         cache: "no-store",
       });
-      const body = (await res.json().catch(() => null)) as
-        | { ok: true; member: { name: string } }
-        | { ok: false; error: string }
-        | null;
-      if (body?.ok) {
-        setOutcome({ ok: true, name: body.member.name });
+      const body: unknown = await res.json().catch(() => null);
+      const parsed = gateResultSchema.safeParse(body);
+      if (parsed.success && parsed.data.ok) {
+        setOutcome({ ok: true, name: parsed.data.member.name, endsAt: new Date(parsed.data.membership.endsAt) });
         setToken("");
       } else {
-        const code = body && !body.ok ? body.error : "INTERNAL";
+        // Gate errors parse; UNAUTHENTICATED / FORBIDDEN / INTERNAL come from the route wrapper.
+        const raw = body as { error?: unknown } | null;
+        const code = typeof raw?.error === "string" ? raw.error : "INTERNAL";
         setOutcome({ ok: false, code, label: LABELS[code as ScanError] ?? LABELS.INTERNAL });
       }
     } catch {
@@ -85,11 +105,7 @@ export function GateScanner() {
         {pending ? "Checking..." : "Check in"}
       </button>
       <div aria-live="polite" className="min-h-12">
-        {outcome?.ok && (
-          <p className="rounded-xl border border-volt-success/40 bg-volt-success/10 px-3.5 py-2.5 text-sm font-semibold text-volt-success">
-            ✓ Welcome, {outcome.name}
-          </p>
-        )}
+        {outcome?.ok && <ScanSuccess name={outcome.name} endsAt={outcome.endsAt} />}
         {outcome && !outcome.ok && (
           <p
             role="alert"
@@ -100,5 +116,19 @@ export function GateScanner() {
         )}
       </div>
     </form>
+  );
+}
+
+function ScanSuccess({ name, endsAt }: { name: string; endsAt: Date }) {
+  const { text, warn } = validity(endsAt, new Date());
+  // No warning token in the design system yet: Tailwind amber, plus a text cue so color is not the only signal.
+  const tone = warn
+    ? "border-amber-400/40 bg-amber-400/10 text-amber-300"
+    : "border-volt-success/40 bg-volt-success/10 text-volt-success";
+  return (
+    <p className={`rounded-xl border px-3.5 py-2.5 text-sm font-semibold ${tone}`}>
+      ✓ {name} — {text}
+      {warn && <span className="mt-0.5 block text-xs font-medium">Renewal due soon</span>}
+    </p>
   );
 }

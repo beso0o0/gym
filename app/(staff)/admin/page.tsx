@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { GateScanner } from "@/components/admin/GateScanner";
+import { GateScanner } from "@/components/gate/GateScanner";
 import { MemberRowActions } from "@/components/admin/MemberRowActions";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ROLE } from "@/db/schema";
