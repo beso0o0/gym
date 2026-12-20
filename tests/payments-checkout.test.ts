@@ -24,7 +24,7 @@ function useFakeStripe(opts?: Parameters<typeof fakeStripe>[0]) {
 }
 
 describe("startRenewalCheckout: duplicate-payment prevention", () => {
-  it("double-click: the same key twice, concurrently -> one payment row, one Stripe call, same URL", async () => {
+  it("double-click: the same key twice, concurrently -> one proceeds, the other CONFLICT at once; retry replays", async () => {
     const stripe = useFakeStripe({ delayMs: 150 });
     const { jar } = await memberInRenewalWindow("nour");
     const idempotencyKey = randomUUID();
@@ -33,14 +33,15 @@ describe("startRenewalCheckout: duplicate-payment prevention", () => {
       as(jar, () => startRenewalCheckout({ idempotencyKey })),
       as(jar, () => startRenewalCheckout({ idempotencyKey })),
     ]);
-    expect(a.ok && b.ok).toBe(true);
-    expect(a.ok && b.ok && a.data.url === b.data.url).toBe(true);
+    // The per-user try lock: the loser does not queue behind the Stripe call.
+    const winner = [a, b].find((r) => r.ok);
+    expect([a, b].filter((r) => !r.ok && r.error === "CONFLICT")).toHaveLength(1);
     expect(stripe.calls).toHaveLength(1);
     expect(await db.select().from(payments)).toHaveLength(1);
 
-    // A later retry with the same key still replays, without calling Stripe.
+    // A later retry with the same key replays the stored checkout, without calling Stripe.
     const retry = await as(jar, () => startRenewalCheckout({ idempotencyKey }));
-    expect(retry.ok && a.ok && retry.data.url === a.data.url).toBe(true);
+    expect(retry.ok && winner?.ok && retry.data.url === winner.data.url).toBe(true);
     expect(stripe.calls).toHaveLength(1);
   });
 
@@ -209,18 +210,23 @@ describe("renewal window: last RENEWAL_WINDOW_DAYS days of the plan, or expired"
 });
 
 describe("one open checkout per membership", () => {
-  it("different keys, concurrently -> the same checkout: one Stripe call, one pending row", async () => {
+  it("different keys, concurrently -> one proceeds, the others CONFLICT: one Stripe call, one pending row", async () => {
     const stripe = useFakeStripe({ delayMs: 150 });
     const { jar } = await memberInRenewalWindow("nour");
 
     const results = await Promise.all(
       [randomUUID(), randomUUID(), randomUUID()].map((idempotencyKey) => as(jar, () => startRenewalCheckout({ idempotencyKey }))),
     );
-    const urls = new Set(results.map((r) => (r.ok ? r.data.url : r.error)));
-    expect(urls.size).toBe(1);
-    expect(results.every((r) => r.ok)).toBe(true);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok && r.error === "CONFLICT")).toHaveLength(2);
     expect(stripe.calls).toHaveLength(1);
     expect(await db.select().from(payments)).toHaveLength(1);
+
+    // Afterwards any new key gets the open checkout's URL.
+    const later = await as(jar, () => startRenewalCheckout({ idempotencyKey: randomUUID() }));
+    const winner = results.find((r) => r.ok);
+    expect(later.ok && winner?.ok && later.data.url === winner.data.url).toBe(true);
+    expect(stripe.calls).toHaveLength(1);
   });
 
   it("a pending checkout past Stripe's expiry no longer blocks: it is closed and a new one created", async () => {

@@ -72,6 +72,17 @@ describe("POST /api/stripe/webhook: signature and scope", () => {
     expect(await db.select().from(payments).where(eq(payments.status, "paid"))).toHaveLength(0);
   });
 
+  it("a validly signed livemode event outside production -> 400, nothing written", async () => {
+    const { plan, payment: p } = await pendingRenewal();
+    const event = { ...checkoutEvent("checkout.session.completed", { id: p.stripeCheckoutSessionId }), livemode: true };
+
+    const res = await postWebhook(event);
+    expect(res).toEqual({ status: 400, body: { error: "LIVEMODE_REJECTED" } });
+    expect(await db.select().from(stripeEvents)).toHaveLength(0);
+    expect(await payment(p.id)).toMatchObject({ status: "pending", appliedAt: null });
+    expect((await membership(plan.id)).endsAt).toEqual(plan.endsAt);
+  });
+
   it("an event type we do not handle -> 200, nothing written", async () => {
     const res = await postWebhook({ ...checkoutEvent("checkout.session.completed", { id: "cs_x" }), type: "invoice.paid" });
     expect(res.status).toBe(200);
