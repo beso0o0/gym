@@ -7,7 +7,7 @@ import { formatDayHeading, formatTimeRange } from "@/lib/ui/dates";
 export function TrainerClassCard({ cls, linkToDetail = true }: { cls: TrainerClassItem; linkToDetail?: boolean }) {
   const full = cls.bookedCount >= cls.capacity;
   const title = linkToDetail ? (
-    <Link href={`/trainer/classes/${cls.id}`} className="hover:text-volt-lime hover:underline">
+    <Link href={`/staff/classes/${cls.id}`} className="hover:text-volt-lime hover:underline">
       {cls.title}
     </Link>
   ) : (

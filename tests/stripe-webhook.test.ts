@@ -165,7 +165,7 @@ describe("POST /api/stripe/webhook: extending the membership exactly once", () =
 describe("POST /api/stripe/webhook: payments that must not be applied", () => {
   it("membership frozen after checkout -> payment recorded as paid, NOT applied, flagged for admin", async () => {
     const { plan, payment: p } = await pendingRenewal();
-    await freezeMembership(plan.id);
+    await freezeMembership(await makeUser("ADMIN"), plan.id);
     const frozen = await membership(plan.id);
 
     expect((await postWebhook(checkoutEvent("checkout.session.completed", { id: p.stripeCheckoutSessionId }))).status).toBe(200);

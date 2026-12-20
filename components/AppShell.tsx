@@ -70,22 +70,14 @@ const CALENDAR_ICON = (
   </svg>
 );
 
-const USERS_ICON = (
-  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4">
-    <circle cx="9" cy="8" r="3.5" />
-    <path strokeLinecap="round" d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.6.8 2.6 2.6 3 5.2" />
-  </svg>
-);
-
 type NavItem = { href: string; label: string; icon: ReactNode };
 
-export type Portal = "member" | "trainer" | "admin";
+export type Portal = "member" | "staff";
 
-/** Chosen by each portal's server layout; the client never compares roles. */
+/** Chosen by each portal's server layout; the client never compares roles. One nav for all staff. */
 const PORTALS: Record<Portal, { home: string; roleLabel: string; nav: readonly NavItem[] }> = {
   member: { home: "/dashboard", roleLabel: "Member", nav: MEMBER_NAV },
-  trainer: { home: "/trainer", roleLabel: "Trainer", nav: [{ href: "/trainer", label: "My classes", icon: CALENDAR_ICON }] },
-  admin: { home: "/admin", roleLabel: "Admin", nav: [{ href: "/admin", label: "Members & gate", icon: USERS_ICON }] },
+  staff: { home: "/staff", roleLabel: "Staff", nav: [{ href: "/staff", label: "Staff desk", icon: CALENDAR_ICON }] },
 };
 
 function initialsFor(name: string): string {
@@ -95,18 +87,24 @@ function initialsFor(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-/** Takes only the display name and the portal: nothing else about the user needs to reach the browser. */
+/**
+ * Takes only the display name, the portal and an optional label chosen by the server layout:
+ * nothing else about the user needs to reach the browser.
+ */
 export function AppShell({
   userName,
   portal = "member",
+  roleLabel: roleLabelOverride,
   children,
 }: {
   userName: string;
   portal?: Portal;
+  roleLabel?: string;
   children: ReactNode;
 }) {
   const pathname = usePathname();
-  const { home, roleLabel, nav } = PORTALS[portal];
+  const { home, roleLabel: defaultRoleLabel, nav } = PORTALS[portal];
+  const roleLabel = roleLabelOverride ?? defaultRoleLabel;
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const navLinks = (

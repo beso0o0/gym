@@ -2,7 +2,7 @@ import type { RenewalWindow } from "@/lib/payments/renewal-window";
 import { RENEWAL_WINDOW_DAYS } from "@/lib/payments/renewal-window";
 import { RENEWAL_PERIOD_DAYS } from "@/lib/payments/config";
 import { formatFullDate, formatTime } from "@/lib/ui/dates";
-import { RenewButton } from "./RenewButton";
+import { CheckoutButton } from "./CheckoutButton";
 
 /**
  * Renew section of /membership. Display only: when the window is closed the button is disabled and
@@ -16,7 +16,7 @@ export function RenewalPanel({ renewal }: { renewal: RenewalWindow }) {
         has expired). Renewal is available in the last {RENEWAL_WINDOW_DAYS} days of your plan.
       </p>
       {renewal.open ? (
-        <RenewButton />
+        <CheckoutButton kind="renewal" />
       ) : (
         <div className="flex flex-col items-start gap-2">
           <button

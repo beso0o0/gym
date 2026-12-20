@@ -1,16 +1,14 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
-import { ROLE, type Role } from "@/db/schema";
-import { AuthError, getCurrentUser, hasRole, requireRole, type SessionUser } from "@/lib/auth";
+import type { Role } from "@/db/schema";
+import { AuthError, getCurrentUser, hasRole, requireRole, STAFF_ROLES, type SessionUser } from "@/lib/auth";
 
-export type PortalPath = "/dashboard" | "/trainer" | "/admin";
+export type PortalPath = "/dashboard" | "/staff";
 
 /** Where a signed-in user lands: their own portal. Role checks go through hasRole() only. */
 export function homePathFor(user: SessionUser): PortalPath {
-  if (hasRole(user, ROLE.ADMIN)) return "/admin";
-  if (hasRole(user, ROLE.TRAINER)) return "/trainer";
-  return "/dashboard";
+  return hasRole(user, ...STAFF_ROLES) ? "/staff" : "/dashboard";
 }
 
 /** The root page's target: the user's portal, or /login when signed out. */
@@ -23,11 +21,11 @@ export type PortalGateResult =
   | { status: "ok"; viewer: SessionUser }
   | { status: "wrong-role"; user: SessionUser | null };
 
-async function portalGate(role: Role): Promise<PortalGateResult> {
+async function portalGate(...roles: [Role, ...Role[]]): Promise<PortalGateResult> {
   let outcome: "ok" | "forbidden" | "unauthenticated" = "unauthenticated";
   let viewer: SessionUser | null = null;
   try {
-    viewer = await requireRole(role);
+    viewer = await requireRole(...roles);
     outcome = "ok";
   } catch (error) {
     if (!(error instanceof AuthError)) throw error;
@@ -40,7 +38,7 @@ async function portalGate(role: Role): Promise<PortalGateResult> {
 }
 
 /**
- * requireRole(role) for a portal layout and its pages. Memoised per request and role, so the
+ * requireRole(...roles) for a portal layout and its pages. Memoised per request and role, so the
  * layout and the page share one session lookup while each still calls it (a layout check alone
  * does not protect a page).
  */

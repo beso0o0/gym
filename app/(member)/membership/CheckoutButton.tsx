@@ -2,15 +2,29 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { startRenewalCheckout } from "@/lib/actions/payments";
+import { startPurchaseCheckout, startRenewalCheckout } from "@/lib/actions/payments";
 import { formatActionError, isSignedOutError, NETWORK_RETRY_MESSAGE } from "@/lib/ui/booking-errors";
 
+const KINDS = {
+  renewal: {
+    start: startRenewalCheckout,
+    label: "Renew membership",
+    invalidState: "This plan can't be renewed online right now. Please contact reception.",
+  },
+  purchase: {
+    start: startPurchaseCheckout,
+    label: "Get a membership",
+    invalidState: "You already have a plan, or it can only be renewed. Refresh the page.",
+  },
+} as const;
+
 /**
- * Starts a Stripe Checkout for renewing the member's own plan. Sends only an idempotency key:
- * one per attempt, reused on retry, so a double-click or a retried request after a network error
- * returns the same Checkout page and never creates a second charge.
+ * Starts a Stripe Checkout for the member's own plan: a renewal, or a new-plan purchase. Sends only
+ * an idempotency key: one per attempt, reused on retry, so a double-click or a retried request
+ * after a network error returns the same Checkout page and never creates a second charge.
  */
-export function RenewButton() {
+export function CheckoutButton({ kind }: { kind: keyof typeof KINDS }) {
+  const config = KINDS[kind];
   const router = useRouter();
   const attemptKey = useRef<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -22,7 +36,7 @@ export function RenewButton() {
     setPending(true);
     setError(null);
     try {
-      const res = await startRenewalCheckout({ idempotencyKey: attemptKey.current });
+      const res = await config.start({ idempotencyKey: attemptKey.current });
       if (res.ok) {
         window.location.assign(res.data.url); // stays pending while the browser leaves
         return;
@@ -38,9 +52,7 @@ export function RenewButton() {
         router.refresh(); // the page then shows when renewal opens
       } else {
         setError(
-          res.error === "INVALID_STATE"
-            ? "This plan can't be renewed online right now. Please contact reception."
-            : "We couldn't start the payment. Please try again.",
+          res.error === "INVALID_STATE" ? config.invalidState : "We couldn't start the payment. Please try again.",
         );
       }
     } catch {
@@ -59,7 +71,7 @@ export function RenewButton() {
         aria-busy={pending}
         className="inline-flex min-h-11 items-center justify-center rounded-full bg-volt-lime px-6 text-sm font-semibold text-volt-ink transition-colors hover:bg-volt-lime-hover disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {pending ? "Opening secure checkout..." : "Renew membership"}
+        {pending ? "Opening secure checkout..." : config.label}
       </button>
       {error && (
         <p role="alert" className="text-sm font-medium text-volt-danger">

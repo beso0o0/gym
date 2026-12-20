@@ -97,7 +97,7 @@ describe("RBAC: trainers manage only their own classes; admins manage all", () =
     expect(
       await as(jar, () => createClass({ title: "HIIT", startsAt: tomorrow(), endsAt: tomorrowEnd(), capacity: 3, trainerId: trainer.id })),
     ).toMatchObject({ ok: true, data: { trainerId: trainer.id } });
-    // An admin cannot make a non-trainer the class owner.
+    // An admin cannot make a non-staff user (a MEMBER) the class owner.
     expect(
       await as(jar, () => createClass({ title: "HIIT", startsAt: tomorrow(), endsAt: tomorrowEnd(), capacity: 3, trainerId: member.id })),
     ).toEqual({ ok: false, error: "NOT_FOUND" });

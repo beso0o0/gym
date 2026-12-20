@@ -42,7 +42,7 @@ function validity(endsAt: Date, now: Date): { text: string; warn: boolean } {
 /**
  * Paste a member's check-in token and send it to the EXISTING POST /api/gate/check-in, exactly as
  * a gate device would. No gate logic here: the route decides and this only shows the answer.
- * Shared by /admin and /trainer; it offers no membership actions.
+ * Used on /staff (TRAINER and ADMIN); it offers no membership actions.
  */
 export function GateScanner() {
   const [token, setToken] = useState("");

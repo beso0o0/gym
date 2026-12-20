@@ -50,6 +50,20 @@
       "when": 1797774182041,
       "tag": "0006_ambiguous_dragon_lord",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797779001207,
+      "tag": "0007_elite_korg",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797781650202,
+      "tag": "0008_membership_freeze_audit",
+      "breakpoints": true
     }
   ]
 }
