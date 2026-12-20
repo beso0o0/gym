@@ -35,11 +35,21 @@ const serverEnvSchema = z
     GATE_COOLDOWN_SECONDS: optional(z.coerce.number().int().min(0).max(86_400)).transform((v) => v ?? 300),
     /** Reverse proxies in front of the app; 0 = X-Forwarded-For is ignored entirely. */
     GATE_TRUSTED_PROXY_HOPS: optional(z.coerce.number().int().min(0).max(5)).transform((v) => v ?? 0),
+    /** Stripe API key. Test mode (sk_test_) everywhere except production. */
+    STRIPE_SECRET_KEY: z.string().regex(/^sk_(test|live)_[A-Za-z0-9]+$/, "must be a Stripe secret key (sk_test_...)"),
+    /** Signing secret of the webhook endpoint (or of `stripe listen`). */
+    STRIPE_WEBHOOK_SECRET: z.string().regex(/^whsec_[A-Za-z0-9]+$/, "must be a Stripe webhook secret (whsec_...)"),
+    /** The one-time Price charged for one membership renewal. A price ID, not a product ID. */
+    STRIPE_PRICE_ID: z.string().regex(/^price_[A-Za-z0-9]+$/, "must be a Stripe price ID (price_...), not a product ID"),
   })
   .refine(
     (e) => (e.GATE_TOKEN_SECRET_PREVIOUS === undefined) === (e.GATE_TOKEN_SECRET_PREVIOUS_UNTIL === undefined),
     { message: "set together with GATE_TOKEN_SECRET_PREVIOUS", path: ["GATE_TOKEN_SECRET_PREVIOUS_UNTIL"] },
-  );
+  )
+  .refine((e) => e.NODE_ENV === "production" || e.STRIPE_SECRET_KEY.startsWith("sk_test_"), {
+    message: "must be a test-mode key (sk_test_) outside production",
+    path: ["STRIPE_SECRET_KEY"],
+  });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 

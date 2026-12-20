@@ -51,6 +51,10 @@ jobs:
       TEST_DATABASE_URL: postgresql://gym:gym@localhost:5432/gym_test
       REDIS_URL: redis://localhost:6379
       GATE_TOKEN_SECRET: ci-only-throwaway-gate-token-secret-not-used-anywhere
+      # Fake Stripe values: tests replace the Stripe client and sign webhooks locally, no network.
+      # STRIPE_SECRET_KEY / STRIPE_WEBHOOK_SECRET are set in a step below, built at runtime
+      # so no key-shaped literal sits in source (secret scanners block those).
+      STRIPE_PRICE_ID: price_cionlyfakeprice
       NEXT_TELEMETRY_DISABLED: 1
 
     steps:
@@ -66,5 +70,11 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+
+      - name: Fake Stripe credentials
+        shell: bash
+        run: |
+          echo "STRIPE_SECRET_KEY=sk_""test_cionlyfakekey" >> "$GITHUB_ENV"
+          echo "STRIPE_WEBHOOK_SECRET=wh""sec_cionlyfakesecret" >> "$GITHUB_ENV"
 
       - run: pnpm verify

@@ -13,6 +13,7 @@ export function CheckInQr() {
   const [code, setCode] = useState<CheckInCode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const loading = useRef(false);
   // After a failed refresh, stop the per-second auto-refresh until the user retries or the page
   // becomes visible again, so a failing server is not hit every second.
@@ -74,6 +75,17 @@ export function CheckInQr() {
 
   const expired = code !== null && secondsLeft === 0;
 
+  async function copyToken() {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code.token);
+      setCopied("copied");
+    } catch {
+      setCopied("failed");
+    }
+    window.setTimeout(() => setCopied("idle"), 2_000);
+  }
+
   return (
     <div className="flex flex-col items-center gap-5">
       <div className="flex h-72 w-72 items-center justify-center rounded-2xl bg-white p-3 sm:h-80 sm:w-80">
@@ -84,6 +96,16 @@ export function CheckInQr() {
           <div aria-hidden="true" className="h-full w-full animate-pulse rounded-xl bg-neutral-200" />
         )}
       </div>
+
+      {code && !expired && (
+        <button
+          type="button"
+          onClick={copyToken}
+          className="inline-flex min-h-11 items-center justify-center rounded-full border border-volt-border px-5 text-sm font-semibold text-volt-text transition-colors hover:border-volt-lime"
+        >
+          {copied === "copied" ? "Token copied" : copied === "failed" ? "Copy failed" : "Copy token"}
+        </button>
+      )}
 
       <p aria-live="polite" className="text-sm text-volt-muted">
         {code && !expired

@@ -7,7 +7,11 @@ import { requireRole } from "@/lib/auth";
 import { gateSecrets } from "@/lib/gate/config";
 import { signGateToken } from "@/lib/gate/token";
 
-export type CheckInCode = { qr: string; expiresAt: string };
+/**
+ * token: the same string the QR encodes (so returning it exposes nothing new). Shown via
+ * "Copy token" for testing the admin scanner panel without a camera.
+ */
+export type CheckInCode = { qr: string; token: string; expiresAt: string };
 
 /**
  * Issues a fresh 60s check-in token for the signed-in MEMBER and renders it as a QR image on the
@@ -19,6 +23,6 @@ export async function issueCheckInCode(): Promise<ActionResult<CheckInCode>> {
     const viewer = await requireRole(ROLE.MEMBER);
     const { token, expiresAt } = signGateToken(viewer.id, gateSecrets.current);
     const qr = await QRCode.toDataURL(token, { errorCorrectionLevel: "M", margin: 2, width: 320 });
-    return ok({ qr, expiresAt: expiresAt.toISOString() });
+    return ok({ qr, token, expiresAt: expiresAt.toISOString() });
   });
 }

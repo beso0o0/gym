@@ -4,14 +4,25 @@ import { listMemberships } from "@/lib/data/memberships";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatDaysLeft, formatFullDate, membershipProgress, pickDisplayMembership } from "@/lib/ui/dates";
 import { getMemberGate } from "@/lib/ui/member-auth";
+import { checkoutReturnSchema } from "@/lib/payments/config";
+import { renewalWindow } from "@/lib/payments/renewal-window";
+import { RenewalPanel } from "./RenewalPanel";
 
-async function MembershipContent() {
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+async function MembershipContent({ searchParams }: { searchParams: SearchParams }) {
   const gate = await getMemberGate();
   if (gate.status !== "ok") return null;
 
   const memberships = await listMemberships(gate.viewer);
   const now = new Date();
   const { active, current, sorted } = pickDisplayMembership(memberships, now);
+  // Display only: the return from Stripe never changes data. The webhook extends the plan.
+  const checkoutReturn = checkoutReturnSchema.parse((await searchParams).checkout);
+  // Mirrors the server rules (latest plan active or expired, renewal window); the action re-checks both.
+  const latest = sorted[0];
+  const canRenew = latest !== undefined && (latest.status === "active" || latest.status === "expired");
+  const renewal = canRenew ? renewalWindow(latest, now) : null;
   const isCurrentActive = Boolean(active);
   const progress = current ? membershipProgress(current, now) : null;
 
@@ -23,6 +34,17 @@ async function MembershipContent() {
           Your plan &amp; billing window
         </h1>
       </div>
+
+      {checkoutReturn === "success" && (
+        <p role="status" className="rounded-xl border border-volt-success/40 bg-volt-success/10 px-4 py-3 text-sm font-medium text-volt-success">
+          Payment received. Your plan updates as soon as Stripe confirms it, usually within a minute. Refresh to see the new end date.
+        </p>
+      )}
+      {checkoutReturn === "cancelled" && (
+        <p role="status" className="rounded-xl border border-volt-border bg-volt-surface px-4 py-3 text-sm font-medium text-volt-muted">
+          Checkout cancelled. You were not charged.
+        </p>
+      )}
 
       {current ? (
         <section
@@ -77,6 +99,8 @@ async function MembershipContent() {
                 : "Your latest plan is not currently active. Contact reception to activate or renew a plan."}
             </p>
           </div>
+
+          {renewal && <RenewalPanel renewal={renewal} />}
         </section>
       ) : (
         <section
@@ -125,10 +149,10 @@ async function MembershipContent() {
   );
 }
 
-export default function MembershipPage() {
+export default function MembershipPage({ searchParams }: PageProps<"/membership">) {
   return (
     <Suspense fallback={<div className="h-64 animate-pulse rounded-2xl bg-volt-surface" />}>
-      <MembershipContent />
+      <MembershipContent searchParams={searchParams} />
     </Suspense>
   );
 }

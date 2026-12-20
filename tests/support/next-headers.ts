@@ -50,6 +50,9 @@ export async function cookies(): Promise<CookieJar> {
   return jar;
 }
 
+/** Request headers of a simulated same-origin Server Action call. */
+export const TEST_ORIGIN = "http://localhost";
+
 export async function headers(): Promise<Headers> {
-  return new Headers();
+  return new Headers({ origin: TEST_ORIGIN });
 }

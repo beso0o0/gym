@@ -9,6 +9,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -155,6 +156,74 @@ export const checkIns = pgTable(
   ],
 );
 
+export const paymentStatusEnum = pgEnum("payment_status", ["pending", "paid", "failed", "expired"]);
+
+/** Why a paid renewal was not applied to the membership. Set together with status 'paid', applied_at null. */
+export const PAYMENT_REVIEW_REASONS = [
+  "membership_frozen",
+  "membership_cancelled",
+  "membership_missing",
+  "amount_mismatch",
+  /** Another payment (or staff) already moved ends_at out of the renewal window. */
+  "already_renewed",
+] as const;
+export type PaymentReviewReason = (typeof PAYMENT_REVIEW_REASONS)[number];
+
+/**
+ * One row per Stripe Checkout Session for a membership renewal. Written only by the server:
+ * user, membership, amount and period never come from client input. Only the Stripe webhook
+ * moves a row to paid and extends the membership (exactly once: applied_at is set in the same
+ * transaction, under FOR UPDATE).
+ */
+export const payments = pgTable(
+  "payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id),
+    membershipId: uuid("membership_id")
+      .notNull()
+      .references(() => memberships.id),
+    /** Client-generated per renewal attempt; a retry with the same key replays the same checkout. */
+    idempotencyKey: uuid("idempotency_key").notNull(),
+    stripeCheckoutSessionId: text("stripe_checkout_session_id").notNull().unique(),
+    stripePaymentIntentId: text("stripe_payment_intent_id").unique(),
+    /** Smallest currency unit, as reported by Stripe for the session. */
+    amount: integer("amount").notNull(),
+    currency: text("currency").notNull(),
+    periodDays: integer("period_days").notNull(),
+    status: paymentStatusEnum("status").notNull().default("pending"),
+    /** Stored so a retried request returns the same Checkout page without calling Stripe again. */
+    checkoutUrl: text("checkout_url").notNull(),
+    /** When Stripe expires the Checkout Session. A pending row past this no longer blocks a new checkout. */
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    reviewReason: text("review_reason", { enum: PAYMENT_REVIEW_REASONS }),
+    appliedAt: timestamp("applied_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    // Leading column user_id also serves FK lookups by user.
+    unique("payments_user_id_idempotency_key_unique").on(t.userId, t.idempotencyKey),
+    index("payments_membership_id_idx").on(t.membershipId),
+    // At most one open checkout per membership (backstop for the per-user advisory lock).
+    uniqueIndex("payments_one_pending_per_membership").on(t.membershipId).where(sql`${t.status} = 'pending'`),
+    check("payments_amount_positive", sql`${t.amount} > 0`),
+    check("payments_period_days_positive", sql`${t.periodDays} > 0`),
+    check(
+      "payments_review_reason_valid",
+      sql`${t.reviewReason} is null or ${t.reviewReason} in (${sql.raw(PAYMENT_REVIEW_REASONS.map((r) => `'${r}'`).join(", "))})`,
+    ),
+  ],
+);
+
+/** Stripe event ids already processed. The primary key makes a redelivered event a no-op. */
+export const stripeEvents = pgTable("stripe_events", {
+  eventId: text("event_id").primaryKey(),
+  type: text("type").notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const ROLES = roleEnum.enumValues;
 export type Role = (typeof ROLES)[number];
 /** Use these constants instead of role string literals. */
@@ -166,3 +235,4 @@ export type GymClass = typeof gymClasses.$inferSelect;
 export type Booking = typeof bookings.$inferSelect;
 export type IdempotencyKey = typeof idempotencyKeys.$inferSelect;
 export type CheckIn = typeof checkIns.$inferSelect;
+export type Payment = typeof payments.$inferSelect;
