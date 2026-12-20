@@ -10,7 +10,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await pgClient`TRUNCATE stripe_events, payments, check_ins, idempotency_keys, bookings, gym_classes, memberships, sessions, users RESTART IDENTITY CASCADE`;
+  await pgClient`TRUNCATE membership_events, stripe_events, payments, check_ins, idempotency_keys, bookings, gym_classes, memberships, sessions, users RESTART IDENTITY CASCADE`;
   await getRedis().flushdb();
 });
 

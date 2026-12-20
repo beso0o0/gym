@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { resolveHomePath } from "@/lib/ui/portal";
 
-/** Sends each user to their own portal (MEMBER /dashboard, TRAINER /trainer, ADMIN /admin). */
+/** Sends each user to their own portal (MEMBER /dashboard, TRAINER and ADMIN /staff). */
 async function RootRedirect() {
   return redirect(await resolveHomePath());
 }

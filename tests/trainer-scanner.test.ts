@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { checkIns, memberships } from "@/db/schema";
-import { freezeMembership, renewMembership, unfreezeMembership } from "@/lib/actions/memberships";
+import { freezeMembership, renewMembership } from "@/lib/actions/memberships";
 import { gateCooldownSeconds } from "@/lib/gate/config";
 import { GATE_ERRORS, type GateError } from "@/lib/gate/result";
 import { getRedis } from "@/lib/redis/client";
@@ -148,7 +148,8 @@ describe("trainer stays read-only", () => {
     expect(res.text).not.toContain(NAME);
   });
 
-  it("TRAINER calling freeze / unfreeze / renew on a member's plan -> FORBIDDEN; DB and gate view unchanged", async () => {
+  // Freeze / unfreeze by a TRAINER is allowed since the freeze-desk decision (tests/trainer-freeze.test.ts).
+  it("TRAINER calling renew on a member's plan -> FORBIDDEN; DB and gate view unchanged", async () => {
     const { user, plan } = await nour();
     const frozenPlan = (await nour({ status: "frozen" })).plan!;
     const trainer = await signedInAs(await makeUser("TRAINER"));
@@ -157,15 +158,12 @@ describe("trainer stays read-only", () => {
     // Warm the cache so a wrongly-run action would also have to invalidate it to show.
     expect((await scan(trainer, { token: gateTokenFor(user.id) })).body).toMatchObject({ ok: true });
 
-    expect(await as(trainer, () => freezeMembership({ membershipId: plan!.id }))).toEqual({ ok: false, error: "FORBIDDEN" });
-    expect(await as(trainer, () => unfreezeMembership({ membershipId: frozenPlan.id }))).toEqual({
-      ok: false,
-      error: "FORBIDDEN",
-    });
-    expect(await as(trainer, () => renewMembership({ membershipId: plan!.id, endsAt: later }))).toEqual({
-      ok: false,
-      error: "FORBIDDEN",
-    });
+    for (const id of [plan!.id, frozenPlan.id]) {
+      expect(await as(trainer, () => renewMembership({ membershipId: id, endsAt: later }))).toEqual({
+        ok: false,
+        error: "FORBIDDEN",
+      });
+    }
 
     expect(await reload(plan!.id)).toEqual(plan);
     expect(await reload(frozenPlan.id)).toEqual(frozenPlan);

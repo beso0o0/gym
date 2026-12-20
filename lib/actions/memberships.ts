@@ -2,7 +2,7 @@
 
 import { ROLE, type Membership } from "@/db/schema";
 import { ok, parseInput, runAction, type ActionResult } from "@/lib/action-result";
-import { requireRole, requireUser } from "@/lib/auth";
+import { FREEZE_MANAGER_ROLES, requireRole, requireUser } from "@/lib/auth";
 import * as memberships from "@/lib/data/memberships";
 import { createMembershipSchema, membershipIdSchema } from "@/lib/validation";
 
@@ -34,25 +34,25 @@ export async function listMemberships(): Promise<ActionResult<Membership[]>> {
   });
 }
 
-/** ADMIN only. active -> frozen. */
+/** TRAINER or ADMIN (any member: owner decision). active -> frozen; the actor is audited. */
 export async function freezeMembership(input: unknown): Promise<ActionResult<Membership>> {
   return runAction(async () => {
-    await requireRole(ROLE.ADMIN);
+    const actor = await requireRole(...FREEZE_MANAGER_ROLES);
     const parsed = parseInput(memberships.membershipTransitionSchema, input);
     if (!parsed.ok) return parsed.result;
 
-    return ok(await memberships.freezeMembership(parsed.data.membershipId));
+    return ok(await memberships.freezeMembership(actor, parsed.data.membershipId));
   });
 }
 
-/** ADMIN only. frozen -> active; ends_at moves out by the time spent frozen. */
+/** TRAINER or ADMIN. frozen -> active; ends_at moves out by the time spent frozen; the actor is audited. */
 export async function unfreezeMembership(input: unknown): Promise<ActionResult<Membership>> {
   return runAction(async () => {
-    await requireRole(ROLE.ADMIN);
+    const actor = await requireRole(...FREEZE_MANAGER_ROLES);
     const parsed = parseInput(memberships.membershipTransitionSchema, input);
     if (!parsed.ok) return parsed.result;
 
-    return ok(await memberships.unfreezeMembership(parsed.data.membershipId));
+    return ok(await memberships.unfreezeMembership(actor, parsed.data.membershipId));
   });
 }
 

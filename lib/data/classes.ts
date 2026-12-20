@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, count, eq, gt, inArray, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { bookings, gymClasses, ROLE, users, type Booking, type GymClass } from "@/db/schema";
-import { hasRole, type SessionUser } from "@/lib/auth";
+import { hasRole, STAFF_ROLES, type SessionUser } from "@/lib/auth";
 import type { CreateClassInput } from "@/lib/validation";
 import { DomainError } from "./errors";
 import { classScope } from "./scopes";
@@ -90,7 +90,8 @@ export async function createClass(viewer: SessionUser, input: CreateClassInput):
     const [trainer] = await db
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.id, input.trainerId), eq(users.role, ROLE.TRAINER)))
+      // An ADMIN can coach too (owner decision), so the assigned trainer may be TRAINER or ADMIN.
+      .where(and(eq(users.id, input.trainerId), inArray(users.role, [...STAFF_ROLES])))
       .limit(1);
     if (!trainer) throw new DomainError("NOT_FOUND");
     trainerId = trainer.id;

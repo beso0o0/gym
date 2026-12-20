@@ -45,14 +45,13 @@ describe("proxy (convenience redirects only)", () => {
       "/bookings/:path*",
       "/membership/:path*",
       "/check-in/:path*",
-      "/trainer/:path*",
-      "/admin/:path*",
+      "/staff/:path*",
     ]);
   });
 
-  it("redirects signed-out visitors away from the staff portals too", () => {
-    expect(isRedirectToLogin(proxy(request("/trainer")))).toBe(true);
-    expect(isRedirectToLogin(proxy(request("/admin?q=nour")))).toBe(true);
-    expect(isRedirectToLogin(proxy(request("/trainer/classes/abc")))).toBe(true);
+  it("redirects signed-out visitors away from the staff portal too", () => {
+    expect(isRedirectToLogin(proxy(request("/staff")))).toBe(true);
+    expect(isRedirectToLogin(proxy(request("/staff?q=nour")))).toBe(true);
+    expect(isRedirectToLogin(proxy(request("/staff/classes/abc")))).toBe(true);
   });
 });

@@ -55,13 +55,21 @@ describe("trainer portal data: own classes only", () => {
     expect(await getTrainerClass(mona, monaClass.id)).toMatchObject({ id: monaClass.id, roster: ["Amy", "Zed"] });
   });
 
-  it("forbidden roles: MEMBER and ADMIN viewers are refused by the data layer itself", async () => {
+  it("forbidden role: a MEMBER viewer is refused by the data layer itself", async () => {
     const { zed, monaClass } = await setup();
-    const admin = await makeUser("ADMIN");
-    for (const viewer of [zed, admin]) {
-      await expect(listTrainerClasses(viewer)).rejects.toEqual(new AuthError("FORBIDDEN"));
-      await expect(getTrainerClass(viewer, monaClass.id)).rejects.toEqual(new AuthError("FORBIDDEN"));
-    }
+    await expect(listTrainerClasses(zed)).rejects.toEqual(new AuthError("FORBIDDEN"));
+    await expect(getTrainerClass(zed, monaClass.id)).rejects.toEqual(new AuthError("FORBIDDEN"));
+  });
+
+  it("an ADMIN who coaches sees only her own classes; another coach's class -> NOT_FOUND", async () => {
+    const { monaClass } = await setup();
+    const owner = await makeUser("ADMIN", "Owner");
+    const ownClass = await makeClass(owner.id);
+
+    const { upcoming, past } = await listTrainerClasses(owner);
+    expect([...upcoming, ...past].map((c) => c.id)).toEqual([ownClass.id]);
+    expect((await getTrainerClass(owner, ownClass.id)).id).toBe(ownClass.id);
+    await expect(getTrainerClass(owner, monaClass.id)).rejects.toEqual(new DomainError("NOT_FOUND"));
   });
 
   it("is bounded: next 28 days upcoming (soonest first) + the 20 most recent past (newest first)", async () => {

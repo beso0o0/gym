@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ROLE } from "@/db/schema";
 import { login } from "@/lib/actions/auth";
-import { AuthError } from "@/lib/auth";
+import { AuthError, STAFF_ROLES } from "@/lib/auth";
 import {
   ADMIN_MEMBERS_PAGE_SIZE,
   adminMembersQuerySchema,
@@ -104,21 +103,21 @@ describe("admin members list", () => {
 });
 
 describe("portal gates and role-based routing", () => {
-  it("admin portal: anonymous -> redirect to /login, MEMBER and TRAINER -> wrong-role, ADMIN -> ok", async () => {
+  it("staff portal: anonymous -> redirect to /login, MEMBER -> wrong-role, TRAINER and ADMIN -> ok", async () => {
     const member = await makeUser("MEMBER");
     const trainer = await makeUser("TRAINER");
     const admin = await makeUser("ADMIN");
 
-    const anon = await as(anonymous(), () => getPortalGate(ROLE.ADMIN)).catch((e: unknown) => e);
+    const anon = await as(anonymous(), () => getPortalGate(...STAFF_ROLES)).catch((e: unknown) => e);
     expect(String((anon as { digest?: string }).digest)).toContain("/login");
 
-    for (const user of [member, trainer]) {
-      expect(await as(await signedInAs(user), () => getPortalGate(ROLE.ADMIN))).toMatchObject({ status: "wrong-role" });
+    expect(await as(await signedInAs(member), () => getPortalGate(...STAFF_ROLES))).toMatchObject({ status: "wrong-role" });
+    for (const user of [trainer, admin]) {
+      expect(await as(await signedInAs(user), () => getPortalGate(...STAFF_ROLES))).toMatchObject({
+        status: "ok",
+        viewer: { id: user.id },
+      });
     }
-    expect(await as(await signedInAs(admin), () => getPortalGate(ROLE.ADMIN))).toMatchObject({ status: "ok" });
-    // And the trainer portal refuses admins and members.
-    expect(await as(await signedInAs(admin), () => getPortalGate(ROLE.TRAINER))).toMatchObject({ status: "wrong-role" });
-    expect(await as(await signedInAs(member), () => getPortalGate(ROLE.TRAINER))).toMatchObject({ status: "wrong-role" });
   });
 
   it("after login each role lands on its own portal; signed out -> /login", async () => {
@@ -126,8 +125,8 @@ describe("portal gates and role-based routing", () => {
 
     for (const [role, home] of [
       ["MEMBER", "/dashboard"],
-      ["TRAINER", "/trainer"],
-      ["ADMIN", "/admin"],
+      ["TRAINER", "/staff"],
+      ["ADMIN", "/staff"],
     ] as const) {
       const user = await makeUser(role);
       expect(homePathFor(user)).toBe(home);

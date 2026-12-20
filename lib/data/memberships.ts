@@ -2,8 +2,8 @@ import "server-only";
 import { and, desc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, type Tx } from "@/db";
-import { memberships, ROLE, users, type Membership } from "@/db/schema";
-import type { SessionUser } from "@/lib/auth";
+import { membershipEvents, memberships, ROLE, users, type Membership } from "@/db/schema";
+import { AuthError, canManageFreeze, type SessionUser } from "@/lib/auth";
 import type { CreateMembershipInput } from "@/lib/validation";
 import {
   invalidateMembershipCache,
@@ -14,8 +14,8 @@ import {
 import { DomainError, pgErrorCode, PG_UNIQUE_VIOLATION } from "./errors";
 import { membershipScope } from "./scopes";
 
-// Every write below calls invalidateMembershipCache(userId) AFTER its statement has committed
-// (single statements auto-commit), so the gate never serves a pre-write state for up to 60s.
+// Every write below calls invalidateMembershipCache(userId) AFTER its statement or transaction has
+// committed, so the gate never serves a pre-write state for up to 60s.
 
 /** A "current" plan blocks starting another one; enforced by memberships_one_current_per_user. */
 const CURRENT_STATUSES_SQL = sql`${memberships.status} in ('active', 'frozen')`;
@@ -109,8 +109,9 @@ export async function cancelMembership(viewer: SessionUser, membershipId: string
   throw new DomainError("INVALID_STATE");
 }
 
-// ---- Admin-only lifecycle: freeze / unfreeze / renew -------------------------------------------
-// Callers must have checked role ADMIN (ADMIN sees all memberships, so no extra scope applies).
+// ---- Staff lifecycle: freeze / unfreeze (TRAINER or ADMIN), renew (ADMIN) ----------------------
+// Freeze/unfreeze apply to ANY membership for TRAINER and ADMIN (owner decision: coaches handle
+// freezes at the desk), so no row scope applies; renew callers must have checked role ADMIN.
 // Each transition puts the allowed source status in the UPDATE's WHERE, so concurrent calls make
 // exactly one transition; the losers get INVALID_STATE (or NOT_FOUND for an unknown id).
 
@@ -123,33 +124,51 @@ async function notFoundOrInvalidState(membershipId: string): Promise<never> {
   throw new DomainError(exists ? "INVALID_STATE" : "NOT_FOUND");
 }
 
-/** active -> frozen. Records frozen_at so unfreezing can give the frozen time back. */
-export async function freezeMembership(membershipId: string): Promise<Membership> {
-  const [updated] = await db
-    .update(memberships)
-    .set({ status: "frozen", frozenAt: sql`now()` })
-    .where(and(eq(memberships.id, membershipId), eq(memberships.status, "active")))
-    .returning();
+function assertFreezeManager(actor: SessionUser): void {
+  if (!canManageFreeze(actor)) throw new AuthError("FORBIDDEN");
+}
+
+/**
+ * active -> frozen. Records frozen_at (so unfreezing gives the frozen time back) and frozen_by, and
+ * writes a membership_events row in the same transaction: no transition, no event.
+ */
+export async function freezeMembership(actor: SessionUser, membershipId: string): Promise<Membership> {
+  assertFreezeManager(actor);
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(memberships)
+      .set({ status: "frozen", frozenAt: sql`now()`, frozenBy: actor.id })
+      .where(and(eq(memberships.id, membershipId), eq(memberships.status, "active")))
+      .returning();
+    if (row) await tx.insert(membershipEvents).values({ membershipId: row.id, actorId: actor.id, action: "freeze" });
+    return row;
+  });
   if (!updated) return notFoundOrInvalidState(membershipId);
-  await invalidateMembershipCache(updated.userId);
+  await invalidateMembershipCache(updated.userId); // after commit
   return updated;
 }
 
-/** frozen -> active, extending ends_at by the time spent frozen. */
-export async function unfreezeMembership(membershipId: string): Promise<Membership> {
-  const [updated] = await db
-    .update(memberships)
-    .set({
-      status: "active",
-      endsAt: sql`${memberships.endsAt} + (now() - ${memberships.frozenAt})`,
-      frozenAt: null,
-    })
-    .where(
-      and(eq(memberships.id, membershipId), eq(memberships.status, "frozen"), sql`${memberships.frozenAt} is not null`),
-    )
-    .returning();
+/** frozen -> active, extending ends_at by the time spent frozen. Audited like freezeMembership. */
+export async function unfreezeMembership(actor: SessionUser, membershipId: string): Promise<Membership> {
+  assertFreezeManager(actor);
+  const updated = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(memberships)
+      .set({
+        status: "active",
+        endsAt: sql`${memberships.endsAt} + (now() - ${memberships.frozenAt})`,
+        frozenAt: null,
+        frozenBy: null,
+      })
+      .where(
+        and(eq(memberships.id, membershipId), eq(memberships.status, "frozen"), sql`${memberships.frozenAt} is not null`),
+      )
+      .returning();
+    if (row) await tx.insert(membershipEvents).values({ membershipId: row.id, actorId: actor.id, action: "unfreeze" });
+    return row;
+  });
   if (!updated) return notFoundOrInvalidState(membershipId);
-  await invalidateMembershipCache(updated.userId);
+  await invalidateMembershipCache(updated.userId); // after commit
   return updated;
 }
 
