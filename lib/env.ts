@@ -11,10 +11,35 @@ const postgresUrl = z
   .url()
   .refine((u) => u.startsWith("postgres://") || u.startsWith("postgresql://"), "must be a postgres URL");
 
-const serverEnvSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  DATABASE_URL: postgresUrl,
-});
+const redisUrl = z
+  .url()
+  .refine((u) => u.startsWith("redis://") || u.startsWith("rediss://"), "must be a redis URL");
+
+/** Empty strings in .env mean "unset" for optional variables. */
+const optional = <S extends z.ZodType>(schema: S) =>
+  z.preprocess((v) => (v === "" ? undefined : v), schema.optional());
+
+const gateSecret = z.string().min(32, "must be at least 32 characters");
+
+const serverEnvSchema = z
+  .object({
+    NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    DATABASE_URL: postgresUrl,
+    REDIS_URL: redisUrl,
+    /** HMAC key for member check-in QR tokens. */
+    GATE_TOKEN_SECRET: gateSecret,
+    /** During a key rotation: the old key, still accepted until GATE_TOKEN_SECRET_PREVIOUS_UNTIL. */
+    GATE_TOKEN_SECRET_PREVIOUS: optional(gateSecret),
+    GATE_TOKEN_SECRET_PREVIOUS_UNTIL: optional(z.iso.datetime({ offset: true }).pipe(z.coerce.date())),
+    /** Minimum time between two check-ins of the same member. */
+    GATE_COOLDOWN_SECONDS: optional(z.coerce.number().int().min(0).max(86_400)).transform((v) => v ?? 300),
+    /** Reverse proxies in front of the app; 0 = X-Forwarded-For is ignored entirely. */
+    GATE_TRUSTED_PROXY_HOPS: optional(z.coerce.number().int().min(0).max(5)).transform((v) => v ?? 0),
+  })
+  .refine(
+    (e) => (e.GATE_TOKEN_SECRET_PREVIOUS === undefined) === (e.GATE_TOKEN_SECRET_PREVIOUS_UNTIL === undefined),
+    { message: "set together with GATE_TOKEN_SECRET_PREVIOUS", path: ["GATE_TOKEN_SECRET_PREVIOUS_UNTIL"] },
+  );
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 

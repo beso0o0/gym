@@ -44,6 +44,7 @@ describe("proxy (convenience redirects only)", () => {
       "/classes/:path*",
       "/bookings/:path*",
       "/membership/:path*",
+      "/check-in/:path*",
     ]);
   });
 });

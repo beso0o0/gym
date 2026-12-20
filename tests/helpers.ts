@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@/db";
-import { gymClasses, memberships, users, type Role } from "@/db/schema";
+import { gymClasses, memberships, users, type Membership, type Role } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { createSession, SESSION_COOKIE } from "@/lib/auth/session";
+import { gateSecrets } from "@/lib/gate/config";
+import { signGateToken } from "@/lib/gate/token";
+import { POST as gateCheckInPOST } from "@/app/api/gate/check-in/route";
 import { CookieJar, withCookies } from "./support/next-headers";
 
 export const PASSWORD = "correct-horse-battery";
@@ -57,20 +60,43 @@ export async function makeClass(
 /** Defaults: active, started an hour ago, 30 days long (covers classes in the next few weeks). */
 export async function makeMembership(
   userId: string,
-  opts: { status?: "active" | "expired" | "cancelled"; startsAt?: Date; endsAt?: Date } = {},
+  opts: { status?: Membership["status"]; startsAt?: Date; endsAt?: Date; frozenAt?: Date } = {},
 ) {
   const startsAt = opts.startsAt ?? new Date(Date.now() - HOUR);
+  const status = opts.status ?? "active";
   const [m] = await db
     .insert(memberships)
     .values({
       userId,
       plan: "monthly",
-      status: opts.status ?? "active",
+      status,
       startsAt,
       endsAt: opts.endsAt ?? new Date(startsAt.getTime() + 30 * DAY),
+      frozenAt: opts.frozenAt ?? (status === "frozen" ? new Date() : null),
     })
     .returning();
   return m;
+}
+
+/** A fresh check-in token for the member, signed with the app's current secret. */
+export function gateTokenFor(userId: string, now?: Date): string {
+  return signGateToken(userId, gateSecrets.current, now).token;
+}
+
+/** POST /api/gate/check-in as the given browser. Returns status and parsed JSON body. */
+export async function scan(
+  jar: CookieJar,
+  body: unknown,
+  opts: { headers?: Record<string, string>; rawBody?: string } = {},
+): Promise<{ status: number; body: Record<string, unknown>; text: string }> {
+  const request = new Request("http://localhost/api/gate/check-in", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...opts.headers },
+    body: opts.rawBody ?? JSON.stringify(body),
+  });
+  const res = await as(jar, () => gateCheckInPOST(request));
+  const text = await res.text();
+  return { status: res.status, body: JSON.parse(text), text };
 }
 
 /** A MEMBER with an active membership, signed in. */

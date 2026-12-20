@@ -50,6 +50,7 @@ jobs:
       DATABASE_URL: postgresql://gym:gym@localhost:5432/gym_app
       TEST_DATABASE_URL: postgresql://gym:gym@localhost:5432/gym_test
       REDIS_URL: redis://localhost:6379
+      GATE_TOKEN_SECRET: ci-only-throwaway-gate-token-secret-not-used-anywhere
       NEXT_TELEMETRY_DISABLED: 1
 
     steps:

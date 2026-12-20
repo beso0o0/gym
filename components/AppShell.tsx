@@ -40,6 +40,18 @@ const NAV_ITEMS = [
     ),
   },
   {
+    href: "/check-in",
+    label: "Check-in",
+    icon: (
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4">
+        <rect x="3" y="3" width="7" height="7" rx="1" />
+        <rect x="14" y="3" width="7" height="7" rx="1" />
+        <rect x="3" y="14" width="7" height="7" rx="1" />
+        <path strokeLinecap="round" d="M14 14h3v3M21 14v.01M14 21h.01M17.5 17.5H21V21h-3.5z" />
+      </svg>
+    ),
+  },
+  {
     href: "/membership",
     label: "Membership",
     icon: (

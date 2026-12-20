@@ -1,46 +1,56 @@
 # Handoff
 
 ## Branch
-feat/member-ui (from develop @ aa7b086; PR into develop, not yet opened)
+feat/qr-checkin (from develop @ bd849eb). Uncommitted on purpose: the owner reviews and commits.
 
 ## Done
-- Reviewed the unreviewed WIP commit `a7f61f2` (written by another AI model) against CLAUDE.md, `.claude/rules`, the Next 16 docs and the Volt Night design. It is kept as the baseline commit; the review fixes are separate commits on top, so `git diff a7f61f2..HEAD` is "WIP vs reviewed".
-- Member UI (Volt Night A): `/login`, `/register`, `/dashboard`, `/classes`, `/bookings`, `/membership`; `proxy.ts` (cookie-shape redirects only); TRAINER/ADMIN get a "Staff area coming soon" screen and no member data. Every member page calls `getMemberGate()` (requireRole MEMBER) itself, not just the layout.
-- Review fixes: proxy lets Server Action POSTs through; Book/Cancel refresh after stale-state errors and route UNAUTHENTICATED to /login (idempotency key still reused only after a no-response failure); no Cancel button inside the 2h window or for a cancelled class; ScheduleView rewritten (duplicate featured card removed, ARIA tabs replaced by a pressed-button filter, per-class "Membership needed" hint); AppShell gets only the name; focus ring, skip link, list semantics, placeholder contrast.
-- Reads bounded: schedule = next 28 days; bookings = all upcoming + 50 most recent past.
-- `lib/ui/dates.ts`: DST-safe `cairoWallTime`, calendar-day `membershipProgress`, `formatCancellationDeadline`; week is Sat..Fri in Africa/Cairo.
-- `pnpm db:seed` (dev only): guard refuses production, non-local hosts and the test DB; every run resets the demo data (upserts, one transaction). Accounts: nour@gym.local (active plan), karim@gym.local (no plan), coach.mona@gym.local, admin@gym.local; local-only password is printed by the seed script.
-- `tests/global-setup.ts` waits (max 30s) for the test DB before migrating (Docker restart race, see Known issues).
-- Tests: 87 in 9 files (new: dates incl. DST, proxy, seed guard, bounded reads).
+- QR gate check-in. `/check-in` (MEMBER) shows a server-rendered QR code for a 60s HMAC-SHA256 token `{userId, exp, nonce}` and refreshes it 10s before expiry. Rotation: `GATE_TOKEN_SECRET_PREVIOUS` is accepted until `..._UNTIL`. Signatures are compared with `timingSafeEqual`.
+- `POST /api/gate/check-in` (TRAINER/ADMIN). Order: session, role, JSON/Origin checks, Zod body, rate limit, token, nonce (Redis `SET NX`), membership (cache, then Postgres), then cooldown and insert in one transaction under `pg_advisory_xact_lock` per member. `check_ins.token_nonce` is UNIQUE.
+- Memberships: new `frozen` status and `frozen_at`. ADMIN-only actions `freezeMembership`, `unfreezeMembership` (gives the frozen time back on `ends_at`) and `renewMembership`, with no UI. Migration `drizzle/0004_green_pestilence.sql`.
+- Redis (`lib/redis/`, ioredis):
+  - Fail-fast client: 200ms command timeout, no offline queue, 1 retry.
+  - Membership cache `gym:membership:<id>` (60s TTL). Every membership write calls `invalidateMembershipCache()` after commit. A generation counter stops an in-flight fill from re-caching a stale state.
+  - Rate limits: `MULTI INCR + PEXPIRE NX`, per staff and per IP (IP only when `GATE_TRUSTED_PROXY_HOPS` > 0). These fail OPEN.
+- Redis down: check-ins go through Postgres, and nonce, cooldown and concurrency guarantees still hold.
+- Env: `REDIS_URL` and `GATE_*` are in the Zod schema and `.env.example`. CI has a throwaway `GATE_TOKEN_SECRET`.
+- Tests: 132 in 14 files (new: gate-token, gate-check-in, gate-redis, membership-freeze). Tests use Redis DB 15.
+- Approved outside the original file list: `lib/actions/memberships.ts`, the `proxy.ts` matcher, the AppShell nav link, `ci.yml`. New dependencies: ioredis, qrcode, @types/qrcode.
 
 ## Pending
-- Open the PR feat/member-ui -> develop (owner reviews; do not merge from here).
-- Owner decision: real gym name (`lib/ui/brand.ts`, currently "Volt Gym"; the design only has "[GYM NAME]").
-- Not built: staff (trainer/admin) UI; room/studio names (no column, schema unchanged); class cancel action.
-- `feat/auth-hardening`: rate limit login/register/bookClass; overlapping active memberships; `cancelBooking` action -> `requireRole(...)`; idempotency_keys cleanup; cancelling a class must cancel its bookings; app clock vs DB `now()`; other lows from the earlier audit.
+- Owner sets `GATE_TOKEN_SECRET` (32+ chars) in `.env`. Until then lib/env fails at startup and in tests.
+- Owner runs `pnpm db:migrate` on the dev DB. Not run here; only the test DB was migrated.
+- Audit lows still open:
+  - The Origin check may reject legitimate requests behind a reverse proxy.
+  - Token minting has no rate limit.
+  - The renew date has no upper bound.
+  - The gate data functions take ids, not a SessionUser.
+- No staff scanner UI yet: scans are made via fetch/curl from a staff session.
+- `feat/auth-hardening` items from earlier (login rate limit etc.) are unchanged.
 
 ## Known issues
-- Dev only: the first hit of a member route as a staff user (or a stale cookie) logs Next "instant navigation" validation errors because the page segment is intentionally not rendered. Member requests log none; `pnpm build` is clean. Opt-out if it gets noisy: `export const instant = false`.
-- After a Docker Desktop restart Postgres spends ~15s in crash recovery and the port can drop connections (`write CONNECTION_CLOSED`); global-setup now retries. If it persists once Docker is idle, restart Docker Desktop.
-- `pnpm build` needs network (next/font/google).
-- Vite warns "ESM syntax in a file loaded as CommonJS". vitest@5.1.2 engines exclude local Node 25.2.1 (owner keeps it); CI uses Node 24.
-- Postgres init script runs only on first volume creation; create `gym_test` manually if missing.
+- TRAINER can check in any member and sees their name, by design (the gate device). This is a documented exception to "assigned members only".
+- Per-IP rate limit is off at the default `GATE_TRUSTED_PROXY_HOPS=0`: route handlers don't expose the socket IP.
+- Membership is checked just before the check-in transaction, not inside it. A freeze committing in that window of milliseconds still admits one scan.
+- After a Docker restart Postgres needs ~15s; global-setup retries. `pnpm build` needs network (next/font/google).
 - Git Bash: prefix `git show <rev>:path` with `MSYS_NO_PATHCONV=1`.
 
 ## Quality gates
 - pnpm lint: pass
 - pnpm typecheck: pass
-- pnpm test: pass (9 files, 87 tests)
-- pnpm build: pass (all routes Partial Prerender, Proxy registered)
+- pnpm test: pass (14 files, 132 tests)
+- pnpm build: pass (`/check-in` Partial Prerender, `/api/gate/check-in` dynamic)
 
 ## Manual test checklist
-- [ ] `docker compose up -d --wait`, `pnpm db:migrate`, `pnpm db:seed`, `pnpm dev`, open http://localhost:3000.
-- [ ] Signed out, /dashboard goes to /login. Sign in as nour@gym.local: dashboard matches the design; HIIT Express is "Today" with cancellation closed and no Cancel button.
-- [ ] /classes: Book "Spin 45" (last seat) -> Booked; "Boxing Basics" shows Full.
-- [ ] /bookings: Cancel "Strength Foundations" works; HIIT Express has no Cancel button.
-- [ ] DevTools Network Offline, click Book: retry message; back online, click again: one booking only.
-- [ ] Sign out; coach.mona@gym.local sees the staff screen on every member URL; karim@gym.local sees "Membership needed".
-- [ ] Tab through a page: focus ring visible; skip link works. Re-run `pnpm db:seed`: demo data is reset.
+- [ ] Set `GATE_TOKEN_SECRET` in `.env`, then run `pnpm db:migrate`, `pnpm db:seed` and `pnpm dev`.
+- [ ] Sign in as nour@gym.local in Incognito or on a phone. On /check-in the QR shows a countdown and refreshes before 0s.
+- [ ] In a second browser, sign in as coach.mona@gym.local (TRAINER). Decode the QR with any scanner app, then in DevTools run `fetch('/api/gate/check-in',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:'<token>'})}).then(r=>r.json())`. Expect `{ok:true, member:{name}}`.
+- [ ] Repeat the same fetch, with the same token: expect REPLAYED (409). A new token within 5 min: expect COOLDOWN.
+- [ ] Wait 60s+ and use a stale token: expect EXPIRED. Change one character of a token: expect INVALID_TOKEN.
+- [ ] Forbidden role: run the same fetch from nour's (MEMBER) session, expect 403. Signed out, expect 401. Nothing is written to `check_ins`.
+- [ ] IDOR: the body accepts only `{token}`. Sending an added `userId` gives 400 INVALID_TOKEN.
+- [ ] Freeze in the DB (`update memberships set status='frozen', frozen_at=now() where ...`), then scan with a fresh token. A raw DB edit skips invalidation, so expect ok for up to 60s (cache TTL), then FROZEN. (Through `freezeMembership` the next scan is FROZEN immediately; tests cover this.)
+- [ ] Run `docker compose stop redis`, then scan with a fresh token: ok in under 1s, no Redis text in the response, one warning in the server log. Replaying gives REPLAYED. Run `docker compose start redis` afterwards.
+- [ ] Concurrency: fire two fetches with two fresh tokens for the same member in `Promise.all`: exactly one is ok and the other is COOLDOWN.
 
 ## Next step
-Open the PR feat/member-ui -> develop and review it; once merged, branch `feat/auth-hardening` from develop and start with login rate limiting.
+Owner: set `GATE_TOKEN_SECRET`, run the manual checklist, review and commit `feat/qr-checkin`, then open the PR into develop.
