@@ -49,5 +49,6 @@ export async function performGateCheckIn(
 
   const recorded = await recordCheckIn({ userId, scannedBy: staff.id, nonce, cooldownSeconds: gateCooldownSeconds });
   if (!recorded.ok) return gateFail(recorded.error);
-  return { ok: true, member: { name: recorded.memberName } };
+  // endsAt comes from the membership state read above (cache, then Postgres): no extra query.
+  return { ok: true, member: { name: recorded.memberName }, membership: { endsAt: membership.endsAt.toISOString() } };
 }

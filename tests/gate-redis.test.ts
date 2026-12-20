@@ -176,6 +176,7 @@ describe("rate limiting", () => {
 describe("Redis down: graceful degradation", () => {
   it("check-in still works via Postgres, fast, with no Redis error leaking", async () => {
     const { user } = await memberWithPlan("offline");
+    const [plan] = await db.select().from(memberships).where(eq(memberships.userId, user.id));
     const jar = await trainerJar();
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -184,7 +185,7 @@ describe("Redis down: graceful degradation", () => {
       const res = await scan(jar, { token: gateTokenFor(user.id) });
       expect(Date.now() - started).toBeLessThan(1_000);
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ ok: true, member: { name: "offline" } });
+      expect(res.body).toEqual({ ok: true, member: { name: "offline" }, membership: { endsAt: plan.endsAt.toISOString() } });
       expect(res.text).not.toMatch(/redis|ECONN|timed out|stream/i);
     });
     expect(await db.select().from(checkIns)).toHaveLength(1);
