@@ -34,6 +34,39 @@ export async function listMemberships(): Promise<ActionResult<Membership[]>> {
   });
 }
 
+/** ADMIN only. active -> frozen. */
+export async function freezeMembership(input: unknown): Promise<ActionResult<Membership>> {
+  return runAction(async () => {
+    await requireRole(ROLE.ADMIN);
+    const parsed = parseInput(memberships.membershipTransitionSchema, input);
+    if (!parsed.ok) return parsed.result;
+
+    return ok(await memberships.freezeMembership(parsed.data.membershipId));
+  });
+}
+
+/** ADMIN only. frozen -> active; ends_at moves out by the time spent frozen. */
+export async function unfreezeMembership(input: unknown): Promise<ActionResult<Membership>> {
+  return runAction(async () => {
+    await requireRole(ROLE.ADMIN);
+    const parsed = parseInput(memberships.membershipTransitionSchema, input);
+    if (!parsed.ok) return parsed.result;
+
+    return ok(await memberships.unfreezeMembership(parsed.data.membershipId));
+  });
+}
+
+/** ADMIN only. active | expired -> active with a later ends_at. */
+export async function renewMembership(input: unknown): Promise<ActionResult<Membership>> {
+  return runAction(async () => {
+    await requireRole(ROLE.ADMIN);
+    const parsed = parseInput(memberships.renewMembershipSchema, input);
+    if (!parsed.ok) return parsed.result;
+
+    return ok(await memberships.renewMembership({ membershipId: parsed.data.membershipId, endsAt: parsed.data.endsAt }));
+  });
+}
+
 export async function cancelMembership(input: unknown): Promise<ActionResult<Membership>> {
   return runAction(async () => {
     const viewer = await requireRole(ROLE.MEMBER, ROLE.ADMIN);

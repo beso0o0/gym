@@ -1,49 +1,56 @@
 # Handoff
 
 ## Branch
-feat/class-bookings (from develop @ 0496f78; PR into develop, not yet opened)
+feat/qr-checkin (from develop @ bd849eb). Uncommitted on purpose: the owner reviews and commits.
 
 ## Done
-- Merged earlier: Phase 1 (schema, session auth, `requireRole()`, scoped data access, 44 tests); develop -> main promotion flow (PR #3; promotion PR #4 was opened by promote.yml).
-- Schema: `gym_classes.ends_at` (migration 0001 nullable, 0002 custom backfill `starts_at + 60 min`, 0003 NOT NULL + CHECK `ends_at > starts_at`), `class_status` enum (scheduled|cancelled, default scheduled), `idempotency_keys` (UNIQUE (user_id, key), created_at index, FK cascade).
-- `bookClass(viewer, { classId, idempotencyKey })`: in one transaction, claim key (INSERT ON CONFLICT DO NOTHING) -> lock class FOR UPDATE -> gates: NOT_FOUND, INVALID_STATE (cancelled/started), MEMBERSHIP_REQUIRED (active, `starts_at <= class start < ends_at`, read FOR SHARE), CONFLICT (already booked), CLASS_FULL -> write -> store outcome on the key. Replay returns stored outcome; same key + different request -> CONFLICT.
-- `cancelBooking`: `CANCELLATION_CUTOFF_MS` (2h) in lib/data/bookings.ts; members only (staff exempt); CANCELLATION_CLOSED inside cutoff; double cancel returns ok + cancelled booking.
-- `createClass` requires `endsAt` (lib/data/classes.ts: one field, approved).
-- Tests: 64 (20 new): 10-member stress, 10 parallel same-key retries, key conflict, key scoping per user, stored-error replay, 6 membership-gating cases, cancelled/past class, cutoff, admin bypass, double cancel (serial + parallel).
-- Mutation check: no FOR UPDATE -> stress test fails 3/3; no key claim -> retry test fails 2/2; both -> both fail. Restored from git.
-- Security audit run: 0 critical/high, 1 medium, 3 low (below).
+- QR gate check-in. `/check-in` (MEMBER) shows a server-rendered QR code for a 60s HMAC-SHA256 token `{userId, exp, nonce}` and refreshes it 10s before expiry. Rotation: `GATE_TOKEN_SECRET_PREVIOUS` is accepted until `..._UNTIL`. Signatures are compared with `timingSafeEqual`.
+- `POST /api/gate/check-in` (TRAINER/ADMIN). Order: session, role, JSON/Origin checks, Zod body, rate limit, token, nonce (Redis `SET NX`), membership (cache, then Postgres), then cooldown and insert in one transaction under `pg_advisory_xact_lock` per member. `check_ins.token_nonce` is UNIQUE.
+- Memberships: new `frozen` status and `frozen_at`. ADMIN-only actions `freezeMembership`, `unfreezeMembership` (gives the frozen time back on `ends_at`) and `renewMembership`, with no UI. Migration `drizzle/0004_green_pestilence.sql`.
+- Redis (`lib/redis/`, ioredis):
+  - Fail-fast client: 200ms command timeout, no offline queue, 1 retry.
+  - Membership cache `gym:membership:<id>` (60s TTL). Every membership write calls `invalidateMembershipCache()` after commit. A generation counter stops an in-flight fill from re-caching a stale state.
+  - Rate limits: `MULTI INCR + PEXPIRE NX`, per staff and per IP (IP only when `GATE_TRUSTED_PROXY_HOPS` > 0). These fail OPEN.
+- Redis down: check-ins go through Postgres, and nonce, cooldown and concurrency guarantees still hold.
+- Env: `REDIS_URL` and `GATE_*` are in the Zod schema and `.env.example`. CI has a throwaway `GATE_TOKEN_SECRET`.
+- Tests: 132 in 14 files (new: gate-token, gate-check-in, gate-redis, membership-freeze). Tests use Redis DB 15.
+- Approved outside the original file list: `lib/actions/memberships.ts`, the `proxy.ts` matcher, the AppShell nav link, `ci.yml`. New dependencies: ioredis, qrcode, @types/qrcode.
 
 ## Pending
-- Push branch and open PR into develop (owner reviews; do not merge from here).
-- `feat/member-ui` (next branch, from develop): Volt Night theme (prototype A; PNGs untracked in app/prototype/ -> move to docs/design/), login/register pages on the existing auth actions, proxy.ts convenience redirects only, dashboard, schedule, my bookings, membership pages. Client generates one idempotency key per booking attempt and reuses it on retry.
-- `feat/auth-hardening`: rate limit login/register, and also `bookClass` per user; prevent overlapping active memberships; `cancelBooking` -> `requireRole(...)`; remaining low items from the previous audit.
-- Audit medium: `idempotency_keys` grows unbounded (every attempt writes a row). Add cleanup (delete where created_at < now - 24h) + rate limit.
-- Audit low: time checks use app clock, not DB `now()`; cancelling a class must also cancel its bookings (no cancel-class action yet).
+- Owner sets `GATE_TOKEN_SECRET` (32+ chars) in `.env`. Until then lib/env fails at startup and in tests.
+- Owner runs `pnpm db:migrate` on the dev DB. Not run here; only the test DB was migrated.
+- Audit lows still open:
+  - The Origin check may reject legitimate requests behind a reverse proxy.
+  - Token minting has no rate limit.
+  - The renew date has no upper bound.
+  - The gate data functions take ids, not a SessionUser.
+- No staff scanner UI yet: scans are made via fetch/curl from a staff session.
+- `feat/auth-hardening` items from earlier (login rate limit etc.) are unchanged.
 
 ## Known issues
-- A stored domain error is replayed for its key (e.g. CLASS_FULL stays CLASS_FULL after a spot frees). Intended: a new attempt needs a new key.
-- Vite warns "ESM syntax in a file loaded as CommonJS" for vitest.config.ts. Warning only.
-- vitest@5.1.2 engines exclude local Node 25.2.1 (owner keeps it). CI uses Node 24.
-- Postgres init script runs only on first volume creation; create `gym_test` manually if missing.
-- In Git Bash on Windows, `git cat-file -e origin/develop:path` gets mangled by path conversion; prefix with `MSYS_NO_PATHCONV=1`.
+- TRAINER can check in any member and sees their name, by design (the gate device). This is a documented exception to "assigned members only".
+- Per-IP rate limit is off at the default `GATE_TRUSTED_PROXY_HOPS=0`: route handlers don't expose the socket IP.
+- Membership is checked just before the check-in transaction, not inside it. A freeze committing in that window of milliseconds still admits one scan.
+- After a Docker restart Postgres needs ~15s; global-setup retries. `pnpm build` needs network (next/font/google).
+- Git Bash: prefix `git show <rev>:path` with `MSYS_NO_PATHCONV=1`.
 
 ## Quality gates
 - pnpm lint: pass
 - pnpm typecheck: pass
-- pnpm test: pass (5 files, 64 tests)
+- pnpm test: pass (14 files, 132 tests)
+- pnpm build: pass (`/check-in` Partial Prerender, `/api/gate/check-in` dynamic)
 
 ## Manual test checklist
-- [ ] MEMBER with active plan books a future class: ok; booking row `booked`.
-- [ ] Same request resent with the same idempotencyKey: same booking id, no second row.
-- [ ] Same key, different classId: CONFLICT, nothing written.
-- [ ] MEMBER with no/expired/cancelled/future plan: MEMBERSHIP_REQUIRED.
-- [ ] Cancelled class, past class: INVALID_STATE. Full class: CLASS_FULL.
-- [ ] TRAINER / ADMIN / anonymous call bookClass: FORBIDDEN / FORBIDDEN / UNAUTHENTICATED.
-- [ ] Member A cancels member B's booking id: NOT_FOUND, B's booking unchanged.
-- [ ] Malformed classId or idempotencyKey, missing key, extra `userId` field: INVALID_INPUT, no key row written.
-- [ ] Cancel > 2h before start: ok; cancel again: ok, same cancelled booking; < 2h: CANCELLATION_CLOSED.
-- [ ] Fire 10 parallel bookings at a capacity-1 class from 10 members: exactly 1 booked.
-- [ ] `pnpm db:migrate` on a DB with existing classes: ends_at backfilled, no NULLs.
+- [ ] Set `GATE_TOKEN_SECRET` in `.env`, then run `pnpm db:migrate`, `pnpm db:seed` and `pnpm dev`.
+- [ ] Sign in as nour@gym.local in Incognito or on a phone. On /check-in the QR shows a countdown and refreshes before 0s.
+- [ ] In a second browser, sign in as coach.mona@gym.local (TRAINER). Decode the QR with any scanner app, then in DevTools run `fetch('/api/gate/check-in',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:'<token>'})}).then(r=>r.json())`. Expect `{ok:true, member:{name}}`.
+- [ ] Repeat the same fetch, with the same token: expect REPLAYED (409). A new token within 5 min: expect COOLDOWN.
+- [ ] Wait 60s+ and use a stale token: expect EXPIRED. Change one character of a token: expect INVALID_TOKEN.
+- [ ] Forbidden role: run the same fetch from nour's (MEMBER) session, expect 403. Signed out, expect 401. Nothing is written to `check_ins`.
+- [ ] IDOR: the body accepts only `{token}`. Sending an added `userId` gives 400 INVALID_TOKEN.
+- [ ] Freeze in the DB (`update memberships set status='frozen', frozen_at=now() where ...`), then scan with a fresh token. A raw DB edit skips invalidation, so expect ok for up to 60s (cache TTL), then FROZEN. (Through `freezeMembership` the next scan is FROZEN immediately; tests cover this.)
+- [ ] Run `docker compose stop redis`, then scan with a fresh token: ok in under 1s, no Redis text in the response, one warning in the server log. Replaying gives REPLAYED. Run `docker compose start redis` afterwards.
+- [ ] Concurrency: fire two fetches with two fresh tokens for the same member in `Promise.all`: exactly one is ok and the other is COOLDOWN.
 
 ## Next step
-Open the PR feat/class-bookings -> develop and review it; once merged, branch `feat/member-ui` from develop.
+Owner: set `GATE_TOKEN_SECRET`, run the manual checklist, review and commit `feat/qr-checkin`, then open the PR into develop.
