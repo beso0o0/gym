@@ -1,27 +1,31 @@
 # Handoff
 
 ## Branch
-feat/trainer-freeze (from develop @ 1793825). Commit 01eba7b = trainer freeze/unfreeze + audit trail. The staff-portal change sits on top, uncommitted (moves and deletes are staged by `git mv`/`git rm`). Owner decision: one branch and one PR for both.
+feat/checkout-rate-limit (from develop @ d5a734d, after PR #16 merged the staff portal). Uncommitted: checkout rate limit + webhook livemode guard.
 
 ## Done
-- **Trainer freeze desk (01eba7b):** TRAINER and ADMIN may freeze/unfreeze ANY member (`FREEZE_MANAGER_ROLES`, `canManageFreeze` in `lib/auth/roles.ts`). Each change writes `memberships.frozen_by` and a `membership_events` row in the same transaction. Migration `0008_membership_freeze_audit.sql` (additive). Renew, add plan and payments stay ADMIN-only.
-- **One staff portal `/staff`** (owner decision; replaces `/admin` and `/trainer`):
-  - Gate `getPortalGate(...STAFF_ROLES)` (TRAINER, ADMIN) in the layout and in each page. `homePathFor`: TRAINER/ADMIN → `/staff`, MEMBER → `/dashboard`.
-  - `lib/data/staff.ts` `loadStaffPage(viewer, query)` decides by role, composing the existing functions. ADMIN gets own classes, the admin members table (all actions, "Frozen by") and payments to review. TRAINER gets own classes and the freeze desk (Freeze/Unfreeze only); payments is null. The admin data functions keep their own ADMIN checks.
-  - Page order: My classes + rosters, Gate scanner, Members, Payments to review (ADMIN). Sections live in `components/staff/` (MyClassesSection, GateScannerPanel, MembersSection, PaymentsToReview); `MemberRowActions` and `FreezeToggle` are reused.
-  - `/staff/classes/[classId]` (moved): own classes only, ADMIN included; another coach's class → 404.
-  - `next.config.ts` redirects (307, query kept): `/admin`, `/admin/*`, `/trainer`, `/trainer/*` → `/staff`; `/trainer/classes/:id` → `/staff/classes/:id`. Proxy matcher: `/staff/:path*` replaces `/trainer` and `/admin`. AppShell: one staff nav; the role label ("Owner · Admin" / "Trainer") is chosen in the server layout.
-- **An ADMIN can coach:** `listTrainerClasses`/`getTrainerClass` accept TRAINER or ADMIN, still `trainer_id = viewer.id`. `createClass` accepts a TRAINER or ADMIN as the assigned trainer (it used to require TRAINER). No schema change.
-- **Seed:** Mona (`coach.mona@gym.local`) is upserted with role ADMIN (only the role is updated on existing DBs; password and classes kept). `admin@gym.local` is no longer seeded. Nour and Karim unchanged. Ran `pnpm db:seed` on the local dev DB: Mona is ADMIN with 8 classes.
-- Tests: new `tests/staff-portal.test.ts` (7). Updated `admin-portal`, `trainer-portal`, `proxy` and an `rbac` comment.
+- **Checkout rate limit (closes the open medium finding):** `startRenewalCheckout` / `startPurchaseCheckout` in `lib/payments/checkout.ts` go through `rateLimitedCheckout`:
+  1. Replay check WITHOUT the lock (`UNIQUE (user_id, idempotency_key)`): a stored attempt returns its URL and is not counted.
+  2. Redis counter `gym:ratelimit:checkout:<userId>`, `CHECKOUT_RATE_LIMIT = 5` per `CHECKOUT_RATE_WINDOW_MS = 10 min`, shared by renewal and purchase, checked BEFORE the transaction/lock/Stripe. Over → `RATE_LIMITED`, no Stripe call, no row.
+  3. Per-user advisory lock taken with `pg_try_advisory_xact_lock` (fixes the audit medium "limit bounds attempts, not concurrent connections"): if another checkout of this member is already running, the attempt gets `CONFLICT` at once instead of holding a pooled connection while it waits. Each member holds at most one connection in checkout, whether Redis is up or down.
+  4. Redis down: not failed open. Under that lock, count the member's `payments` rows (any status) created in the last 10 min; ≥ 5 → `RATE_LIMITED`.
+  - Behaviour change: concurrent attempts used to queue and all get the same URL. Now one proceeds and the others get `CONFLICT`; a later attempt replays (same key) or gets the open checkout's URL (new key). Still one Stripe call and one row. The button shows "A checkout is already being opened. Wait a moment and try again." and keeps the attempt key.
+  - UI: `RATE_LIMITED` → "Too many attempts. Try again in a few minutes." (`lib/ui/booking-errors.ts`, `CheckoutButton`).
+  - Owner-approved edits outside the original file list: `"RATE_LIMITED"` added to `DOMAIN_ERROR_CODES` (`lib/data/errors.ts`); `lib/redis/rate-limit.ts` gained `countInWindow()` (the MULTI INCR + PEXPIRE NX body); `hitRateLimit` uses it with unchanged fail-open behaviour for the gate.
+- **Webhook livemode guard (closes that low):** `app/api/stripe/webhook/route.ts` returns 400 `LIVEMODE_REJECTED` for a verified `livemode: true` event when `NODE_ENV !== "production"`; nothing written; log has event id and type only.
+- Tests: new `tests/checkout-rate-limit.test.ts` (7: 6th attempt limited incl. purchase, same-key replay not counted, window reset, Redis-down Postgres cap + window, Redis-down cap under concurrency, and "a burst while one checkout waits on Stripe leaves no session waiting in `pg_locks`" with Redis up and down; that last test fails with the old blocking lock). `tests/stripe-webhook.test.ts` +1 (livemode). Three existing concurrency tests (`payments-checkout` same-key and different-key, `membership-onboarding` five purchases) now expect one ok + the rest `CONFLICT`.
 
 ## Pending
-- Owner: run the manual checklist, review and commit, then open the PR into develop.
+- Owner: run the manual checklist below, review and commit, then open the PR into develop.
+- Limitation: two concurrent requests with the same NEW idempotency key both count once against the limit (the loser gets `CONFLICT`; a retry with that key replays). The button blocks double-clicks while pending, so this needs two tabs or a crafted client.
+- Security audit lows still open: the replay lookup runs before the Redis check, so replays and over-limit requests each cost one indexed SELECT with no limit; the fixed window allows ~10 attempts across a window boundary or right after Redis comes back (fix: always run the Postgres row count under the lock).
+- Redis-down fallback counts rows only: attempts that reuse a live pending checkout or fail state checks create no row and are not capped there (they make no Stripe call either).
+- `docs/ARCHITECTURE.md` was not updated with the checkout rate limit (out of the allowed file list).
 - The old `admin@gym.local` row is still in the local dev DB (ADMIN, dev password). Not deleted on purpose (audit/check-in rows may reference it). Delete or demote it by hand if you want it gone.
 - No TRAINER account is seeded any more. To check the trainer view by hand, register a user and set `role = 'TRAINER'` in the DB.
 - Audit lows: freeze/unfreeze actions return the full membership row to a TRAINER; freeze-desk rows put member user ids in the RSC payload (React keys); a TRAINER can unfreeze an ADMIN's freeze; no rate limit on freeze/unfreeze.
-- Medium (earlier): no rate limit on checkout creation. Lows (earlier): flagged paid purchase has no refund/apply action; arbitrary admin plan dates; "Add plan" for a non-today date starts 00:00 UTC; no `volt-warning` token.
-- Carried over, not re-verified: one-time `STRIPE_PRICE_ID`; webhook event fields not Zod-parsed, no `livemode` check, Copy token visible in production, Origin check behind a proxy, no rate limit on token minting.
+- Lows (earlier): flagged paid purchase has no refund/apply action; arbitrary admin plan dates; "Add plan" for a non-today date starts 00:00 UTC; no `volt-warning` token.
+- Carried over, not re-verified: one-time `STRIPE_PRICE_ID`; webhook event fields not Zod-parsed, Copy token visible in production, Origin check behind a proxy, no rate limit on token minting.
 
 ## Known issues
 - Approved exceptions (owner decision) to "TRAINER: assigned members only": a TRAINER can freeze/unfreeze and search ANY member (name, state, end date; email searchable, never shown), and scan any member at the gate.
@@ -33,19 +37,16 @@ feat/trainer-freeze (from develop @ 1793825). Commit 01eba7b = trainer freeze/un
 ## Quality gates
 - pnpm lint: pass
 - pnpm typecheck: pass
-- pnpm test: pass (24 files, 216 tests)
-- pnpm build: pass (`/staff`, `/staff/classes/[classId]` Partial Prerender; no `/admin` or `/trainer` routes)
+- pnpm test: pass (25 files, 224 tests)
+- pnpm verify: exit 0
+- pnpm build: exit 0
 
 ## Manual test checklist
-- [ ] `pnpm dev`, Incognito per role. coach.mona@gym.local → lands on /staff, label "Owner · Admin".
-- [ ] /staff order: My classes (her 8, rosters), Gate scanner, Members (email, plan, Freeze/Unfreeze/Renew/Add plan), Payments to review.
-- [ ] Open one of her classes → /staff/classes/<id>. Edit the id to an unknown uuid → 404.
-- [ ] Mona freezes Nour → "Frozen by Mona Hassan". Nour's token in the scanner → FROZEN. Unfreeze → fresh token ✓ Nour Adel. Renew Nour → new end date. Add plan for Karim → active.
-- [ ] `/admin`, `/admin?q=nour`, `/trainer`, `/trainer/classes/<id>` → redirect to `/staff` (or `/staff/classes/<id>`).
-- [ ] TRAINER (hand-made account): /staff shows own classes, scanner, Members with Freeze/Unfreeze only; no email, plan, Renew, Add plan or payments.
-- [ ] Forbidden: Nour opens /staff → "another portal" card, no data; signed out → /login. A TRAINER calling renew/create directly → FORBIDDEN, nothing written.
-- [ ] Invalid input: `/staff?page=0` or a 101-character `q` → notice and full list.
-- [ ] Concurrency: two staff windows click Freeze on Nour at once → one succeeds; one `membership_events` row.
+- [ ] `pnpm dev`, sign in as a member in the renewal window (or with no plan). Click Renew/Get a membership, go back from Stripe to /membership; repeat. The 6th new attempt within 10 min → "Too many attempts. Try again in a few minutes."; no new `payments` row. (Earlier clicks reuse the one open checkout, so only one Stripe session exists.)
+- [ ] After 10 min (or `DEL gym:ratelimit:checkout:<userId>` in the dev Redis) → the button works again.
+- [ ] `docker compose stop redis`: checkout still opens (not failed closed). The 5-rows-per-10-min Postgres cap is covered by `tests/checkout-rate-limit.test.ts` (hard to reach by hand: a cancelled checkout stays open and is reused). `docker compose start redis` afterwards.
+- [ ] Network retry: with DevTools offline after clicking, go back online and click again → same Checkout page, does not use up an attempt.
+- [ ] `stripe trigger` / CLI forward of a live-mode event to the local webhook → 400 LIVEMODE_REJECTED, nothing in `stripe_events`.
 
 ## Next step
-Owner: run the manual checklist, review and commit the staff-portal change on `feat/trainer-freeze`, and open one PR into develop. Then decide what to do with the old `admin@gym.local` dev row.
+Owner: run the manual checklist, review the diff on `feat/checkout-rate-limit`, commit, and open a PR into develop. Then pick the next audit low (e.g. Zod-parse webhook event fields, or rate-limit freeze/unfreeze and token minting).
