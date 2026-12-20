@@ -21,9 +21,15 @@ const optional = <S extends z.ZodType>(schema: S) =>
 
 const gateSecret = z.string().min(32, "must be at least 32 characters");
 
+/** Hosts that only make sense on a developer machine (Docker Compose). */
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const isLocalUrl = (url: string) => LOCAL_HOSTS.has(new URL(url).hostname);
+
 const serverEnvSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+    /** Set by Vercel itself on every build and function. Turns on the hosted-deploy checks below. */
+    VERCEL_ENV: optional(z.enum(["production", "preview", "development"])),
     DATABASE_URL: postgresUrl,
     REDIS_URL: redisUrl,
     /** HMAC key for member check-in QR tokens. */
@@ -35,7 +41,7 @@ const serverEnvSchema = z
     GATE_COOLDOWN_SECONDS: optional(z.coerce.number().int().min(0).max(86_400)).transform((v) => v ?? 300),
     /** Reverse proxies in front of the app; 0 = X-Forwarded-For is ignored entirely. */
     GATE_TRUSTED_PROXY_HOPS: optional(z.coerce.number().int().min(0).max(5)).transform((v) => v ?? 0),
-    /** Stripe API key. Test mode (sk_test_) everywhere except production. */
+    /** Stripe API key. Test mode (sk_test_) only, in every environment (see the refine below). */
     STRIPE_SECRET_KEY: z.string().regex(/^sk_(test|live)_[A-Za-z0-9]+$/, "must be a Stripe secret key (sk_test_...)"),
     /** Signing secret of the webhook endpoint (or of `stripe listen`). */
     STRIPE_WEBHOOK_SECRET: z.string().regex(/^whsec_[A-Za-z0-9]+$/, "must be a Stripe webhook secret (whsec_...)"),
@@ -46,9 +52,22 @@ const serverEnvSchema = z
     (e) => (e.GATE_TOKEN_SECRET_PREVIOUS === undefined) === (e.GATE_TOKEN_SECRET_PREVIOUS_UNTIL === undefined),
     { message: "set together with GATE_TOKEN_SECRET_PREVIOUS", path: ["GATE_TOKEN_SECRET_PREVIOUS_UNTIL"] },
   )
-  .refine((e) => e.NODE_ENV === "production" || e.STRIPE_SECRET_KEY.startsWith("sk_test_"), {
-    message: "must be a test-mode key (sk_test_) outside production",
+  // Owner decision: this deployment runs Stripe in test mode only, production included. The
+  // webhook's livemode guard is off when NODE_ENV=production, so this is what keeps live mode out.
+  // Going live is a deliberate change to this rule, never a config accident.
+  .refine((e) => e.STRIPE_SECRET_KEY.startsWith("sk_test_"), {
+    message: "must be a test-mode key (sk_test_); live mode is not enabled for this app",
     path: ["STRIPE_SECRET_KEY"],
+  })
+  // On Vercel (VERCEL_ENV set) the local Docker services do not exist: refuse them, and require
+  // TLS to Redis. Not applied to local `next build`, which runs with NODE_ENV=production too.
+  .refine((e) => e.VERCEL_ENV === undefined || !isLocalUrl(e.DATABASE_URL), {
+    message: "must not point at a local host on Vercel",
+    path: ["DATABASE_URL"],
+  })
+  .refine((e) => e.VERCEL_ENV === undefined || e.REDIS_URL.startsWith("rediss://"), {
+    message: "must use TLS (rediss://) on Vercel",
+    path: ["REDIS_URL"],
   });
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
@@ -58,12 +77,16 @@ function formatIssues(error: z.ZodError): string {
   return error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
 }
 
-const parsed = serverEnvSchema.safeParse(process.env);
-if (!parsed.success) {
-  throw new Error(`Invalid environment: ${formatIssues(parsed.error)}`);
+/** Pure: validates an environment object. Throws with variable names and messages, never values. */
+export function parseServerEnv(source: NodeJS.ProcessEnv | Record<string, string | undefined>): ServerEnv {
+  const result = serverEnvSchema.safeParse(source);
+  if (!result.success) {
+    throw new Error(`Invalid environment: ${formatIssues(result.error)}`);
+  }
+  return result.data;
 }
 
-export const env: ServerEnv = parsed.data;
+export const env: ServerEnv = parseServerEnv(process.env);
 
 const testEnvSchema = z
   .object({ DATABASE_URL: postgresUrl, TEST_DATABASE_URL: postgresUrl })

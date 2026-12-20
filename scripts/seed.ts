@@ -2,24 +2,37 @@ import "../lib/load-dotenv"; // must stay first: populates process.env before li
 import { and, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import { z } from "zod";
 import * as schema from "../db/schema";
 import { hashPassword } from "../lib/auth/password";
 import { env } from "../lib/env";
 import { cairoWallTime } from "../lib/ui/dates";
-import { assertSeedTarget } from "./seed-guard";
+import { assertSeedTarget, DEV_SEED_PASSWORD } from "./seed-guard";
 
 /**
- * Dev-only seed. Safe to run any number of times: it brings the demo data back to a known state.
+ * Seed-only variables, set in the shell session for one run, never in .env and never on Vercel.
+ * Empty means unset. Parsed here (not in lib/env) because the app itself never uses them.
+ */
+const seedEnvSchema = z.object({
+  SEED_REMOTE_HOST: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(1).max(255).optional()),
+  SEED_PASSWORD: z.preprocess((v) => (v === "" ? undefined : v), z.string().max(256).optional()),
+  TEST_DATABASE_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
+});
+
+/**
+ * Seed. Safe to run any number of times: it brings the demo data back to a known state.
+ * Local by default. A hosted demo database only with the explicit opt-in (see scripts/seed-guard.ts
+ * and docs/DEPLOY.md): SEED_REMOTE_HOST = the exact DATABASE_URL host, plus SEED_PASSWORD.
  *   - Users: created once (never overwritten), except Mona's role, which is always set to ADMIN:
  *     she is the gym owner and also coaches (one staff portal at /staff).
  *   - Nour's membership, the 8 classes and the 4 bookings: reset on every run, so the schedule is
  *     always in the future and cancelled/extra bookings from click-through testing are cleared.
  *   - It only ever touches rows with the fixed seed ids below (and bookings of the seeded members
  *     on the seeded classes). Anything else in the database is left alone.
- * Refuses NODE_ENV=production, any non-local DATABASE_URL host, and the test database.
- * Documented local-only password for every seeded account: GymDevPass123!
+ * Refuses NODE_ENV=production, the test database, and any non-local host without the opt-in.
+ * Documented local-only password for every seeded account: DEV_SEED_PASSWORD (scripts/seed-guard.ts).
+ * A remote seed uses SEED_PASSWORD instead and never prints it.
  */
-const DEV_SEED_PASSWORD = "GymDevPass123!";
 
 // ...0001 was the old admin@gym.local demo account; it is no longer seeded (an existing row is left alone).
 const SEED_IDS = {
@@ -43,17 +56,27 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MIN_MS = 60 * 1000;
 
 async function seed() {
-  assertSeedTarget({
+  const seedEnv = seedEnvSchema.safeParse(process.env);
+  if (!seedEnv.success) {
+    // Names only, never values.
+    throw new Error(`Invalid seed variables: ${seedEnv.error.issues.map((i) => i.path.join(".")).join(", ")}`);
+  }
+  const target = assertSeedTarget({
     nodeEnv: env.NODE_ENV,
     databaseUrl: env.DATABASE_URL,
-    testDatabaseUrl: process.env.TEST_DATABASE_URL, // only compared against, never connected to
+    testDatabaseUrl: seedEnv.data.TEST_DATABASE_URL, // only compared against, never connected to
+    remoteHost: seedEnv.data.SEED_REMOTE_HOST,
+    password: seedEnv.data.SEED_PASSWORD,
   });
+  const password = target.mode === "remote" ? target.password : DEV_SEED_PASSWORD;
+  if (target.mode === "remote") console.log(`Seeding the hosted demo database on "${target.host}" (explicit opt-in).`);
 
-  const client = postgres(env.DATABASE_URL, { max: 1, onnotice: () => {} });
+  // prepare false: also safe if a pooled (PgBouncer) URL is used by mistake instead of the direct one.
+  const client = postgres(env.DATABASE_URL, { max: 1, prepare: false, onnotice: () => {} });
   const db = drizzle({ client, schema });
 
   try {
-    const passwordHash = await hashPassword(DEV_SEED_PASSWORD);
+    const passwordHash = await hashPassword(password);
     const now = Date.now();
 
     const classDefs = [
@@ -142,7 +165,8 @@ async function seed() {
 
     console.log("Seeded dev data (reset to a known state): 3 users, Nour's plan, 8 classes, 4 bookings.");
     console.log("Accounts: nour@gym.local (active plan), karim@gym.local (no plan), coach.mona@gym.local (owner: ADMIN + coach)");
-    console.log(`Local dev password for all of them: ${DEV_SEED_PASSWORD}`);
+    if (target.mode === "local") console.log(`Local dev password for all of them: ${DEV_SEED_PASSWORD}`);
+    else console.log("Password: the SEED_PASSWORD you set (not printed). Existing accounts keep their old password.");
   } finally {
     await client.end();
   }
