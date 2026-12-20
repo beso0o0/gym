@@ -13,14 +13,31 @@ export const gateStaffKey = (staffId: string) => `gym:ratelimit:gate-staff:${sta
 export const gateIpKey = (ip: string) =>
   `gym:ratelimit:gate-ip:${createHash("sha256").update(ip).digest("hex").slice(0, 32)}`;
 
+/** Checkout attempts (renewal + purchase together) per member per window. */
+export const CHECKOUT_RATE_LIMIT = 5;
+export const CHECKOUT_RATE_WINDOW_MS = 10 * 60_000;
+export const checkoutRateKey = (userId: string) => `gym:ratelimit:checkout:${userId}`;
+
 const WARN_INTERVAL_MS = 60_000;
 let lastFailOpenWarning = 0;
 
 /**
- * Fixed-window counter. INCR and PEXPIRE ... NX run in one MULTI, so the counter and its TTL are
- * set atomically: a key can never be left without an expiry.
- *
- * Returns true if the request is allowed.
+ * Fixed-window counter: counts this hit and returns the hits so far in the current window
+ * (including this one), or REDIS_UNAVAILABLE if Redis could not answer. INCR and PEXPIRE ... NX
+ * run in one MULTI, so a key can never be left without an expiry. Callers decide what an
+ * unavailable Redis means for them (hitRateLimit fails open; checkout falls back to Postgres).
+ */
+export async function countInWindow(key: string, windowMs: number): Promise<number | typeof REDIS_UNAVAILABLE> {
+  return tryRedis(async (r) => {
+    const replies = await r.multi().incr(key).pexpire(key, windowMs, "NX").exec();
+    const incr = replies?.[0];
+    if (!incr || incr[0] || typeof incr[1] !== "number") throw new Error("bad MULTI reply");
+    return incr[1];
+  }, REDIS_UNAVAILABLE);
+}
+
+/**
+ * Fixed-window rate limit built on countInWindow. Returns true if the request is allowed.
  *
  * FAIL OPEN: if Redis is unavailable the request is ALLOWED (with a warning at most once per
  * minute). Rationale: the gate endpoint already requires a staff session, and the protections
@@ -28,12 +45,7 @@ let lastFailOpenWarning = 0;
  * Redis. Failing closed would lock every member out of the building during a cache outage.
  */
 export async function hitRateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
-  const count = await tryRedis(async (r) => {
-    const replies = await r.multi().incr(key).pexpire(key, windowMs, "NX").exec();
-    const incr = replies?.[0];
-    if (!incr || incr[0] || typeof incr[1] !== "number") throw new Error("bad MULTI reply");
-    return incr[1];
-  }, REDIS_UNAVAILABLE);
+  const count = await countInWindow(key, windowMs);
 
   if (count === REDIS_UNAVAILABLE) {
     const now = Date.now();

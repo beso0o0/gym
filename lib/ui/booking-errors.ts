@@ -7,6 +7,7 @@ const ERROR_MESSAGES: Record<ActionError, string> = {
   INVALID_STATE: "This class is no longer open for booking.",
   CANCELLATION_CLOSED: "Free cancellation closes 2 hours before the class starts.",
   RENEWAL_NOT_OPEN: "Renewal opens in the last 3 days of your plan.",
+  RATE_LIMITED: "Too many attempts. Try again in a few minutes.",
   NOT_FOUND: "That class or booking could not be found.",
   FORBIDDEN: "Only member accounts can perform this action.",
   UNAUTHENTICATED: "Your session has expired. Please sign in again.",

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { env } from "@/lib/env";
 import { constructStripeEvent } from "@/lib/payments/stripe";
 import { applyStripeEvent } from "@/lib/payments/webhook";
 
@@ -12,7 +13,7 @@ function json(body: Record<string, unknown>, status: number): Response {
 /**
  * POST /api/stripe/webhook. Public by design: there is no session; the caller is authenticated by
  * the Stripe-Signature HMAC over the raw body (documented exception to "session, then role").
- * Order: raw body -> signature header (Zod) -> verify -> apply. Nothing is written before the
+ * Order: raw body -> signature header (Zod) -> verify -> livemode guard -> apply. Nothing is written before the
  * signature checks out. Logs never contain payloads, card data or secrets: event id and type only.
  */
 export async function POST(request: Request): Promise<Response> {
@@ -30,6 +31,13 @@ export async function POST(request: Request): Promise<Response> {
     event = constructStripeEvent(raw, signature.data);
   } catch {
     return json({ error: "INVALID_SIGNATURE" }, 400);
+  }
+
+  // Outside production only test-mode events are acted on: a live event here means a live endpoint
+  // is pointed at a dev/test deployment. 400 so it shows as failing in the Stripe dashboard.
+  if (event.livemode === true && env.NODE_ENV !== "production") {
+    console.warn("[stripe] livemode event rejected outside production:", event.id, event.type);
+    return json({ error: "LIVEMODE_REJECTED" }, 400);
   }
 
   try {

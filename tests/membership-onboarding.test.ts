@@ -78,15 +78,15 @@ describe("purchase checkout (member buys a first plan)", () => {
     expect(await plansOf(user.id)).toHaveLength(0); // nothing granted before payment
   });
 
-  it("five concurrent attempts with different keys -> one pending row, one Stripe call", async () => {
+  it("five concurrent attempts with different keys -> one proceeds, four CONFLICT; one pending row, one Stripe call", async () => {
     const stripe = useFakeStripe({ delayMs: 100 });
     const user = await makeUser("MEMBER");
     const jar = await signedInAs(user);
     const results = await Promise.all(
       Array.from({ length: 5 }, () => as(jar, () => startPurchaseCheckout({ idempotencyKey: randomUUID() }))),
     );
-    expect(results.every((r) => r.ok)).toBe(true);
-    expect(new Set(results.map((r) => (r.ok ? r.data.url : null))).size).toBe(1);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok && r.error === "CONFLICT")).toHaveLength(4);
     expect(stripe.calls).toHaveLength(1);
     expect(await paymentsOf(user.id)).toHaveLength(1);
   });

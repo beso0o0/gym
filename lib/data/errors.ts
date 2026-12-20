@@ -6,6 +6,7 @@ export const DOMAIN_ERROR_CODES = [
   "MEMBERSHIP_REQUIRED",
   "CANCELLATION_CLOSED",
   "RENEWAL_NOT_OPEN",
+  "RATE_LIMITED",
 ] as const;
 export type DomainErrorCode = (typeof DOMAIN_ERROR_CODES)[number];
 

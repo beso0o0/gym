@@ -45,9 +45,18 @@ export function CheckoutButton({ kind }: { kind: keyof typeof KINDS }) {
         router.push("/login");
         return;
       }
+      if (res.error === "CONFLICT") {
+        // Another checkout of this account is being opened right now (e.g. another tab). Keep the
+        // key: once that one is stored, a retry replays it or gets its URL.
+        setError("A checkout is already being opened. Wait a moment and try again.");
+        setPending(false);
+        return;
+      }
       // A definite answer ends this attempt; the next click is a new attempt with a new key.
       attemptKey.current = null;
-      if (res.error === "RENEWAL_NOT_OPEN") {
+      if (res.error === "RATE_LIMITED") {
+        setError(formatActionError(res.error));
+      } else if (res.error === "RENEWAL_NOT_OPEN") {
         setError(formatActionError(res.error));
         router.refresh(); // the page then shows when renewal opens
       } else {
