@@ -1,10 +1,10 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth";
+import { resolveHomePath } from "@/lib/ui/portal";
 
+/** Sends each user to their own portal (MEMBER /dashboard, TRAINER /trainer, ADMIN /admin). */
 async function RootRedirect() {
-  const user = await getCurrentUser();
-  return redirect(user ? "/dashboard" : "/login");
+  return redirect(await resolveHomePath());
 }
 
 export default function HomePage() {

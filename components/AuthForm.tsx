@@ -31,7 +31,8 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
         : await register({ email, password, name });
 
       if (res.ok) {
-        router.push("/dashboard");
+        // The root page redirects to the user's portal by role, decided on the server.
+        router.push("/");
         router.refresh();
         return;
       }
@@ -64,7 +65,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
           </span>
           <div>
             <p className="font-display text-sm font-bold tracking-wide text-volt-text">{BRAND_NAME.toUpperCase()}</p>
-            <p className="text-xs text-volt-muted">Member portal</p>
+            <p className="text-xs text-volt-muted">{isLogin ? "Members & staff" : "Member portal"}</p>
           </div>
         </div>
 

@@ -1,56 +1,62 @@
 # Handoff
 
 ## Branch
-feat/qr-checkin (from develop @ bd849eb). Uncommitted on purpose: the owner reviews and commits.
+feat/trainer-scanner (from develop @ b71d773). Uncommitted on purpose: the owner reviews and commits.
 
 ## Done
-- QR gate check-in. `/check-in` (MEMBER) shows a server-rendered QR code for a 60s HMAC-SHA256 token `{userId, exp, nonce}` and refreshes it 10s before expiry. Rotation: `GATE_TOKEN_SECRET_PREVIOUS` is accepted until `..._UNTIL`. Signatures are compared with `timingSafeEqual`.
-- `POST /api/gate/check-in` (TRAINER/ADMIN). Order: session, role, JSON/Origin checks, Zod body, rate limit, token, nonce (Redis `SET NX`), membership (cache, then Postgres), then cooldown and insert in one transaction under `pg_advisory_xact_lock` per member. `check_ins.token_nonce` is UNIQUE.
-- Memberships: new `frozen` status and `frozen_at`. ADMIN-only actions `freezeMembership`, `unfreezeMembership` (gives the frozen time back on `ends_at`) and `renewMembership`, with no UI. Migration `drizzle/0004_green_pestilence.sql`.
-- Redis (`lib/redis/`, ioredis):
-  - Fail-fast client: 200ms command timeout, no offline queue, 1 retry.
-  - Membership cache `gym:membership:<id>` (60s TTL). Every membership write calls `invalidateMembershipCache()` after commit. A generation counter stops an in-flight fill from re-caching a stale state.
-  - Rate limits: `MULTI INCR + PEXPIRE NX`, per staff and per IP (IP only when `GATE_TRUSTED_PROXY_HOPS` > 0). These fail OPEN.
-- Redis down: check-ins go through Postgres, and nonce, cooldown and concurrency guarantees still hold.
-- Env: `REDIS_URL` and `GATE_*` are in the Zod schema and `.env.example`. CI has a throwaway `GATE_TOKEN_SECRET`.
-- Tests: 132 in 14 files (new: gate-token, gate-check-in, gate-redis, membership-freeze). Tests use Redis DB 15.
-- Approved outside the original file list: `lib/actions/memberships.ts`, the `proxy.ts` matcher, the AppShell nav link, `ci.yml`. New dependencies: ioredis, qrcode, @types/qrcode.
+- `/trainer` has a "Gate scanner" panel. It comes first on mobile and sits in the right column on xl.
+  - It reuses the one scanner component, moved to `components/gate/GateScanner.tsx`. `/admin` only changed its import.
+  - There is still one fetch, to the existing `POST /api/gate/check-in`. No gate logic in the UI.
+- Successful scan response: `{ ok: true, member: { name }, membership: { endsAt } }`, with `endsAt` as an ISO string.
+  - Before: `{ ok: true, member: { name } }`.
+  - `endsAt` comes from the membership state the gate already loads (cache, then Postgres). No extra query.
+  - The cache already stored `endsAt`, so the cache type, TTL and generation counter are unchanged.
+- Error responses are unchanged: `{ ok: false, error }` only.
+- Scanner UI on both portals shows "✓ Name — valid until Feb 18, 2027 (32 days left)".
+  - Days left = ceil of 24-hour periods.
+  - Warning style plus a "Renewal due soon" line when `ends_at - now <= RENEWAL_WINDOW_DAYS` days, the same comparison as `renewalWindow()`.
+  - The client parses the response with `gateResultSchema`.
+- Trainers stay read-only: `/trainer` renders no Freeze, Unfreeze or Renew. The actions remain `requireRole(ADMIN)`, untouched.
+- Tests: new `tests/trainer-scanner.test.ts`:
+  - TRAINER and ADMIN success shape.
+  - All 7 gate errors carry no name or date.
+  - Same `endsAt` from Postgres, the cache hit, and Redis down.
+  - Freeze makes the next scan FROZEN immediately.
+  - TRAINER freeze, unfreeze and renew are FORBIDDEN, with the DB and the gate view unchanged.
+  - Updated the shape assertions in `gate-check-in` and `gate-redis`.
+  - Mutation-checked: reverting the response line fails 4 of the 5 new tests.
 
 ## Pending
-- Owner sets `GATE_TOKEN_SECRET` (32+ chars) in `.env`. Until then lib/env fails at startup and in tests.
-- Owner runs `pnpm db:migrate` on the dev DB. Not run here; only the test DB was migrated.
-- Audit lows still open:
-  - The Origin check may reject legitimate requests behind a reverse proxy.
-  - Token minting has no rate limit.
-  - The renew date has no upper bound.
-  - The gate data functions take ids, not a SessionUser.
-- No staff scanner UI yet: scans are made via fetch/curl from a staff session.
-- `feat/auth-hardening` items from earlier (login rate limit etc.) are unchanged.
+- Owner: review and commit, then open the PR into develop.
+- Not done this session: a manual browser check of /trainer and /admin.
+- No warning color token exists (`docs/DESIGN_SYSTEM.md`: "no warning color yet"). The scanner uses Tailwind `amber-*` locally. Adding a `volt-warning` token needs `globals.css` and the design doc, both outside this task.
+- Carried over, not re-verified this session:
+  - Set a one-time `STRIPE_PRICE_ID`; apply migration 0006 on the dev DB.
+  - Medium audit finding: rate limit or cap on checkout creation.
+  - Older lows: event fields not Zod-parsed, no `livemode` check, Copy token visible in production, the Origin check behind a proxy, no rate limit on token minting.
 
 ## Known issues
-- TRAINER can check in any member and sees their name, by design (the gate device). This is a documented exception to "assigned members only".
-- Per-IP rate limit is off at the default `GATE_TRUSTED_PROXY_HOPS=0`: route handlers don't expose the socket IP.
-- Membership is checked just before the check-in transaction, not inside it. A freeze committing in that window of milliseconds still admits one scan.
-- After a Docker restart Postgres needs ~15s; global-setup retries. `pnpm build` needs network (next/font/google).
+- A TRAINER can scan any member at the gate (documented phase-3 exception), and now also sees that member's end date.
+- The `endsAt` shown can be stale by milliseconds (concurrent renew or freeze), or for up to 60s if an invalidation was lost while Redis was down. Display only; the access decision is unchanged.
+- Days left counts 24-hour periods. The member dashboard counts Cairo calendar days, so the two can differ by 1 near midnight.
 - Git Bash: prefix `git show <rev>:path` with `MSYS_NO_PATHCONV=1`.
 
 ## Quality gates
 - pnpm lint: pass
 - pnpm typecheck: pass
-- pnpm test: pass (14 files, 132 tests)
-- pnpm build: pass (`/check-in` Partial Prerender, `/api/gate/check-in` dynamic)
+- pnpm test: pass (21 files, 180 tests)
+- pnpm build: pass (`/trainer` and `/admin` Partial Prerender, `/api/gate/check-in` dynamic)
 
 ## Manual test checklist
-- [ ] Set `GATE_TOKEN_SECRET` in `.env`, then run `pnpm db:migrate`, `pnpm db:seed` and `pnpm dev`.
-- [ ] Sign in as nour@gym.local in Incognito or on a phone. On /check-in the QR shows a countdown and refreshes before 0s.
-- [ ] In a second browser, sign in as coach.mona@gym.local (TRAINER). Decode the QR with any scanner app, then in DevTools run `fetch('/api/gate/check-in',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:'<token>'})}).then(r=>r.json())`. Expect `{ok:true, member:{name}}`.
-- [ ] Repeat the same fetch, with the same token: expect REPLAYED (409). A new token within 5 min: expect COOLDOWN.
-- [ ] Wait 60s+ and use a stale token: expect EXPIRED. Change one character of a token: expect INVALID_TOKEN.
-- [ ] Forbidden role: run the same fetch from nour's (MEMBER) session, expect 403. Signed out, expect 401. Nothing is written to `check_ins`.
-- [ ] IDOR: the body accepts only `{token}`. Sending an added `userId` gives 400 INVALID_TOKEN.
-- [ ] Freeze in the DB (`update memberships set status='frozen', frozen_at=now() where ...`), then scan with a fresh token. A raw DB edit skips invalidation, so expect ok for up to 60s (cache TTL), then FROZEN. (Through `freezeMembership` the next scan is FROZEN immediately; tests cover this.)
-- [ ] Run `docker compose stop redis`, then scan with a fresh token: ok in under 1s, no Redis text in the response, one warning in the server log. Replaying gives REPLAYED. Run `docker compose start redis` afterwards.
-- [ ] Concurrency: fire two fetches with two fresh tokens for the same member in `Promise.all`: exactly one is ok and the other is COOLDOWN.
+- [ ] `pnpm db:seed`, `pnpm dev`. Use one Incognito window per role.
+- [ ] As Nour on /check-in, "Copy token". As coach.mona on /trainer, paste it → "✓ Nour Adel — valid until <date> (N days left)".
+- [ ] Paste the same token again → "Code already used (REPLAYED)", with no name or date.
+- [ ] As admin on /admin, freeze Nour. Mona pastes a fresh token → "Membership frozen (FROZEN)", with no name or date. Unfreeze, and a fresh token is accepted.
+- [ ] /trainer shows no Freeze, Unfreeze or Renew controls or member table. The admin scanner shows the same success line.
+- [ ] A member whose plan ends in 3 days or fewer → amber style plus "Renewal due soon". More than 3 days → green.
+- [ ] Forbidden role: Nour POSTs to `/api/gate/check-in` → 403 FORBIDDEN. Signed out → 401. Nour opens /trainer → "another portal" card.
+- [ ] Invalid input: garbage token → INVALID_TOKEN. An extra body field or non-JSON → 400. Nothing recorded.
+- [ ] Concurrency: two staff scan the same member at once → one check-in, one COOLDOWN or REPLAYED.
 
 ## Next step
-Owner: set `GATE_TOKEN_SECRET`, run the manual checklist, review and commit `feat/qr-checkin`, then open the PR into develop.
+Owner: run the manual checklist above, review and commit `feat/trainer-scanner`, then open the PR into develop.
