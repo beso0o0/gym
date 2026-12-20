@@ -3,11 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import type { ActionError } from "@/lib/action-result";
-import { freezeMembership, renewMembership, unfreezeMembership } from "@/lib/actions/memberships";
+import { createMembership, freezeMembership, renewMembership, unfreezeMembership } from "@/lib/actions/memberships";
 
 type MemberState = "active" | "frozen" | "expired" | "cancelled" | "none";
 
 const ERRORS: Partial<Record<ActionError, string>> = {
+  CONFLICT: "This member already has an active or frozen plan.",
   INVALID_STATE: "Not allowed in the current state (it may have changed). Refresh and retry.",
   NOT_FOUND: "Membership not found.",
   INVALID_INPUT: "Pick an end date after the current one.",
@@ -16,6 +17,16 @@ const ERRORS: Partial<Record<ActionError, string>> = {
 };
 
 const DAY_MS = 86_400_000;
+/** A desk-assigned plan matches an online one: monthly, 30 days. */
+const ADD_PLAN_DAYS = 30;
+
+const todayIso = () => new Date().toISOString().slice(0, 10);
+
+/** startsAt: now if the picked day is today (so the plan is usable at once), else that day 00:00 UTC. */
+function addPlanPeriod(startDate: string): { startsAt: string; endsAt: string } {
+  const start = startDate === todayIso() ? new Date() : new Date(`${startDate}T00:00:00Z`);
+  return { startsAt: start.toISOString(), endsAt: new Date(start.getTime() + ADD_PLAN_DAYS * DAY_MS).toISOString() };
+}
 
 /** Default renewal end: 30 days after max(today, current end), as yyyy-mm-dd. */
 function defaultRenewDate(endsAtIso: string | null): string {
@@ -28,11 +39,13 @@ function defaultRenewDate(endsAtIso: string | null): string {
  * allowed transition; hiding buttons here is only convenience.
  */
 export function MemberRowActions({
+  userId,
   membershipId,
   state,
   endsAt,
   memberName,
 }: {
+  userId: string;
   membershipId: string | null;
   state: MemberState;
   endsAt: string | null;
@@ -42,10 +55,9 @@ export function MemberRowActions({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [renewDate, setRenewDate] = useState(() => defaultRenewDate(endsAt));
-
-  if (!membershipId || state === "none" || state === "cancelled") {
-    return <span className="text-xs text-volt-muted">—</span>;
-  }
+  const [startDate, setStartDate] = useState(todayIso);
+  // The server decides (CONFLICT if a current plan exists); this only offers the button.
+  const canAddPlan = state === "none" || state === "cancelled" || state === "expired";
   const id = membershipId;
 
   function run(action: () => Promise<{ ok: boolean; error?: ActionError }>) {
@@ -67,7 +79,30 @@ export function MemberRowActions({
   return (
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {state === "active" && (
+        {canAddPlan && (
+          <>
+            <label className="sr-only" htmlFor={`start-${userId}`}>
+              Plan start date for {memberName}
+            </label>
+            <input
+              id={`start-${userId}`}
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="min-h-9 rounded-lg border border-volt-border bg-volt-bg px-2 text-xs text-volt-text focus:border-volt-lime focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={pending || !startDate}
+              onClick={() => run(() => createMembership({ userId, plan: "monthly", ...addPlanPeriod(startDate) }))}
+              className={button}
+              aria-label={`Add a ${ADD_PLAN_DAYS}-day plan for ${memberName}`}
+            >
+              Add plan
+            </button>
+          </>
+        )}
+        {id && state === "active" && (
           <button
             type="button"
             disabled={pending}
@@ -78,7 +113,7 @@ export function MemberRowActions({
             Freeze
           </button>
         )}
-        {state === "frozen" && (
+        {id && state === "frozen" && (
           <button
             type="button"
             disabled={pending}
@@ -89,7 +124,7 @@ export function MemberRowActions({
             Unfreeze
           </button>
         )}
-        {(state === "active" || state === "expired") && (
+        {id && (state === "active" || state === "expired") && (
           <>
             <label className="sr-only" htmlFor={`renew-${id}`}>
               New end date for {memberName}

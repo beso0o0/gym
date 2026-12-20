@@ -1,8 +1,9 @@
 import "server-only";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type Stripe from "stripe";
 import { db } from "@/db";
 import { memberships, payments, stripeEvents, type PaymentReviewReason } from "@/db/schema";
+import { lockMembershipsOf, startMembershipInTx } from "@/lib/data/memberships";
 import { invalidateMembershipCache } from "@/lib/redis/membership-cache";
 import { renewalWindow } from "./renewal-window";
 
@@ -15,7 +16,7 @@ export type WebhookOutcome =
   | "duplicate"
   /** Event recorded; no payment change needed (e.g. completed but still unpaid). */
   | "recorded"
-  /** Membership extended and the payment marked paid. */
+  /** Membership extended (renewal) or created (purchase), and the payment marked paid. */
   | "applied"
   /** Payment marked paid but NOT applied: needs an admin (review_reason says why). */
   | "flagged"
@@ -72,8 +73,12 @@ function intentOf(event: CheckoutEvent): "paid" | "failed" | "expired" | "none" 
  *   A concurrent duplicate blocks on the uncommitted PK insert, then conflicts.
  * - The payment row is locked FOR UPDATE; once it is paid (applied or flagged) no other event for
  *   the same session changes it again.
- * Lock order: payment row -> membership row. Nothing else locks payments, so there is no cycle.
- * A paid payment is applied only if the renewal window is still open (see renewal-window.ts).
+ * Lock order: payment row -> per-user membership advisory lock -> membership row. Admin plan
+ * starts take only the advisory lock and nothing else locks payments, so there is no cycle.
+ * - renewal: applied only if the renewal window is still open (see renewal-window.ts) and the
+ *   member has no OTHER current plan.
+ * - purchase: creates the plan via startMembershipInTx, which re-checks "no current plan" under
+ *   the lock; if one exists (e.g. an admin assigned a plan meanwhile) the payment is flagged.
  */
 export async function applyStripeEvent(event: Stripe.Event): Promise<WebhookOutcome> {
   if (!isCheckoutEvent(event)) return "ignored";
@@ -119,13 +124,47 @@ export async function applyStripeEvent(event: Stripe.Event): Promise<WebhookOutc
       return flag("amount_mismatch");
     }
 
+    if (payment.kind === "purchase") {
+      const startsAt = new Date();
+      const created = await startMembershipInTx(tx, payment.userId, {
+        plan: "monthly",
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + payment.periodDays * 86_400_000),
+      });
+      if (!created) return flag("already_has_membership");
+      await tx
+        .update(payments)
+        .set({ ...settled, membershipId: created.id, appliedAt: sql`now()` })
+        .where(eq(payments.id, payment.id));
+      return { outcome: "applied", userId: created.userId };
+    }
+
+    const membershipId = payment.membershipId;
+    if (!membershipId) return flag("membership_missing"); // excluded by a CHECK; fail safe
+
+    // Same per-user lock as plan starts: no admin "Add plan" can slip in between this check and the
+    // UPDATE below. Reactivating an old plan while another one is current is not allowed.
+    await lockMembershipsOf(tx, payment.userId);
+    const [otherCurrent] = await tx
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(
+        and(
+          eq(memberships.userId, payment.userId),
+          ne(memberships.id, membershipId),
+          inArray(memberships.status, ["active", "frozen"]),
+        ),
+      )
+      .limit(1);
+    if (otherCurrent) return flag("already_has_membership");
+
     // Lock the membership, then re-check state and the renewal window at apply time. Two checkouts
     // opened before either was paid: the first payment moves ends_at out of the window, so the
     // second is recorded as paid but not applied (already_renewed) instead of extending again.
     const [current] = await tx
       .select({ status: memberships.status, endsAt: memberships.endsAt })
       .from(memberships)
-      .where(and(eq(memberships.id, payment.membershipId), eq(memberships.userId, payment.userId)))
+      .where(and(eq(memberships.id, membershipId), eq(memberships.userId, payment.userId)))
       .for("update");
     if (!current) return flag("membership_missing");
     if (current.status === "frozen") return flag("membership_frozen");
@@ -141,7 +180,7 @@ export async function applyStripeEvent(event: Stripe.Event): Promise<WebhookOutc
       })
       .where(
         and(
-          eq(memberships.id, payment.membershipId),
+          eq(memberships.id, membershipId),
           eq(memberships.userId, payment.userId),
           inArray(memberships.status, ["active", "expired"]),
         ),

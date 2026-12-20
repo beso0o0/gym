@@ -44,7 +44,8 @@ describe("membership freeze / unfreeze / renew", () => {
     const memberId = (await makeUser("MEMBER")).id;
     const active = await makeMembership(memberId);
     const cancelled = await makeMembership(memberId, { status: "cancelled" });
-    const frozen = await makeMembership(memberId, { status: "frozen" });
+    // Another member: one user cannot hold an active and a frozen plan at once (memberships_one_current_per_user).
+    const frozen = await makeMembership((await makeUser("MEMBER")).id, { status: "frozen" });
     const later = new Date(Date.now() + 90 * DAY).toISOString();
 
     const invalid = { ok: false, error: "INVALID_STATE" };

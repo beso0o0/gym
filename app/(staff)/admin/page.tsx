@@ -29,6 +29,7 @@ const REVIEW_LABELS: Record<string, string> = {
   membership_missing: "Membership not found",
   amount_mismatch: "Charged amount differs",
   already_renewed: "Already renewed by another payment",
+  already_has_membership: "Member already had a plan",
 };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -128,6 +129,7 @@ async function AdminContent({ searchParams }: { searchParams: SearchParams }) {
                       <td className="py-3 pr-4 text-volt-text">{row.endsAt ? formatFullDate(row.endsAt) : "—"}</td>
                       <td className="py-3 text-right">
                         <MemberRowActions
+                          userId={row.userId}
                           membershipId={row.membershipId}
                           state={row.state}
                           endsAt={row.endsAt?.toISOString() ?? null}

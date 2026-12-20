@@ -65,6 +65,9 @@ export const memberships = pgTable(
   },
   (t) => [
     index("memberships_user_id_status_idx").on(t.userId, t.status),
+    // At most one current (active or frozen) plan per user. Lapsed plans keep status 'active' until a
+    // new plan starts: startMembershipInTx marks them 'expired' first (lib/data/memberships.ts).
+    uniqueIndex("memberships_one_current_per_user").on(t.userId).where(sql`${t.status} in ('active', 'frozen')`),
     check("memberships_ends_after_starts", sql`${t.endsAt} > ${t.startsAt}`),
   ],
 );
@@ -157,6 +160,8 @@ export const checkIns = pgTable(
 );
 
 export const paymentStatusEnum = pgEnum("payment_status", ["pending", "paid", "failed", "expired"]);
+/** renewal: extends payments.membership_id. purchase: starts a new plan (membership_id set once created). */
+export const paymentKindEnum = pgEnum("payment_kind", ["renewal", "purchase"]);
 
 /** Why a paid renewal was not applied to the membership. Set together with status 'paid', applied_at null. */
 export const PAYMENT_REVIEW_REASONS = [
@@ -166,14 +171,16 @@ export const PAYMENT_REVIEW_REASONS = [
   "amount_mismatch",
   /** Another payment (or staff) already moved ends_at out of the renewal window. */
   "already_renewed",
+  /** The member already had a current (active or frozen) plan when the payment landed. */
+  "already_has_membership",
 ] as const;
 export type PaymentReviewReason = (typeof PAYMENT_REVIEW_REASONS)[number];
 
 /**
- * One row per Stripe Checkout Session for a membership renewal. Written only by the server:
- * user, membership, amount and period never come from client input. Only the Stripe webhook
- * moves a row to paid and extends the membership (exactly once: applied_at is set in the same
- * transaction, under FOR UPDATE).
+ * One row per Stripe Checkout Session for a membership renewal or a new-plan purchase. Written only
+ * by the server: user, membership, amount and period never come from client input. Only the Stripe
+ * webhook moves a row to paid and extends or creates the membership (exactly once: applied_at is set
+ * in the same transaction, under FOR UPDATE).
  */
 export const payments = pgTable(
   "payments",
@@ -182,9 +189,9 @@ export const payments = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id),
-    membershipId: uuid("membership_id")
-      .notNull()
-      .references(() => memberships.id),
+    kind: paymentKindEnum("kind").notNull().default("renewal"),
+    /** Required for a renewal; null for a purchase until the webhook creates the plan. */
+    membershipId: uuid("membership_id").references(() => memberships.id),
     /** Client-generated per renewal attempt; a retry with the same key replays the same checkout. */
     idempotencyKey: uuid("idempotency_key").notNull(),
     stripeCheckoutSessionId: text("stripe_checkout_session_id").notNull().unique(),
@@ -208,6 +215,11 @@ export const payments = pgTable(
     index("payments_membership_id_idx").on(t.membershipId),
     // At most one open checkout per membership (backstop for the per-user advisory lock).
     uniqueIndex("payments_one_pending_per_membership").on(t.membershipId).where(sql`${t.status} = 'pending'`),
+    // Purchases have no membership yet: at most one open purchase checkout per user.
+    uniqueIndex("payments_one_pending_purchase_per_user")
+      .on(t.userId)
+      .where(sql`${t.status} = 'pending' and ${t.kind} = 'purchase'`),
+    check("payments_renewal_has_membership", sql`${t.kind} = 'purchase' or ${t.membershipId} is not null`),
     check("payments_amount_positive", sql`${t.amount} > 0`),
     check("payments_period_days_positive", sql`${t.periodDays} > 0`),
     check(
