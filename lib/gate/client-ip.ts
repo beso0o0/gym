@@ -20,3 +20,24 @@ export function clientIpFrom(headers: Headers, hops: number): string | null {
   const parsed = ip.safeParse(entries[entries.length - hops]);
   return parsed.success ? parsed.data : null;
 }
+
+/**
+ * The address to count rate limits by. IPv4: the address. IPv6: its /64 network, because a single
+ * connection usually controls a whole /64 and could otherwise use a new address per request.
+ */
+export function ipRateBucket(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  let canonical: string;
+  try {
+    canonical = new URL(`http://[${ip}]/`).hostname.slice(1, -1); // lowercase, "::" compressed, no dotted quad
+  } catch {
+    return ip;
+  }
+  const [head, tail] = canonical.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right];
+  // IPv4-mapped (::ffff:a.b.c.d): the client is the IPv4 address, not the shared ::/64.
+  if (groups.slice(0, 5).every((g) => g === "0") && groups[5] === "ffff") return groups.join(":");
+  return `${groups.slice(0, 4).join(":")}::/64`;
+}

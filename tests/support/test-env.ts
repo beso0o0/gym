@@ -14,6 +14,9 @@ if (url) {
   }
 }
 
+// One trusted proxy, like Vercel: tests choose the client IP through X-Forwarded-For.
+process.env.GATE_TRUSTED_PROXY_HOPS = "1";
+
 // Tests never use real Stripe credentials: the Stripe client is replaced by a fake
 // (setStripeForTests) and webhooks are signed locally with this throwaway secret.
 // Built at runtime so no key-shaped literal sits in source (secret scanners block those).

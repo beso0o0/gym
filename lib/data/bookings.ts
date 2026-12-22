@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { and, asc, count, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db";
+import { db, type Db, type Tx } from "@/db";
 import {
   bookingStatusEnum,
   bookings,
@@ -15,6 +15,12 @@ import {
   type GymClass,
 } from "@/db/schema";
 import { hasRole, type SessionUser } from "@/lib/auth";
+import {
+  BOOKING_RATE_LIMIT,
+  BOOKING_RATE_WINDOW_MS,
+  bookingRateKey,
+  hitStrictRateLimit,
+} from "@/lib/redis/rate-limit";
 import type { BookClassInput } from "@/lib/validation";
 import { DOMAIN_ERROR_CODES, DomainError, PG_UNIQUE_VIOLATION, pgErrorCode } from "./errors";
 import { bookingScope } from "./scopes";
@@ -22,9 +28,10 @@ import { bookingScope } from "./scopes";
 /** Members may cancel a booking only until this long before the class starts. */
 export const CANCELLATION_CUTOFF_MS = 2 * 60 * 60 * 1000;
 
-const BOOK_CLASS_ACTION = "book_class";
+/** Active bookings of classes that have not started yet, per member. The UI message repeats this number. */
+export const MAX_UPCOMING_BOOKINGS = 5;
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+const BOOK_CLASS_ACTION = "book_class";
 
 /**
  * The outcome of one booking attempt, as stored in idempotency_keys.response.
@@ -51,21 +58,86 @@ function hashBookRequest(classId: string): string {
   return createHash("sha256").update(JSON.stringify({ classId })).digest("hex");
 }
 
+/** The stored outcome of an earlier request with this key; null if the key is new. */
+async function storedOutcome(
+  tx: Db | Tx,
+  viewer: SessionUser,
+  idempotencyKey: string,
+  requestHash: string,
+): Promise<BookingOutcome | null> {
+  const [prior] = await tx
+    .select({
+      action: idempotencyKeys.action,
+      requestHash: idempotencyKeys.requestHash,
+      response: idempotencyKeys.response,
+    })
+    .from(idempotencyKeys)
+    .where(and(eq(idempotencyKeys.userId, viewer.id), eq(idempotencyKeys.key, idempotencyKey)));
+  if (!prior) return null;
+  // Same key reused for a different request: refuse, write nothing.
+  if (prior.action !== BOOK_CLASS_ACTION || prior.requestHash !== requestHash) return failed("CONFLICT");
+  return bookingOutcomeSchema.parse(prior.response);
+}
+
+/** The viewer's active membership whose period covers the class start. */
+const coveringMembership = (viewer: SessionUser, classStart: Date | typeof gymClasses.startsAt) =>
+  and(
+    eq(memberships.userId, viewer.id),
+    eq(memberships.status, "active"),
+    lte(memberships.startsAt, classStart),
+    gt(memberships.endsAt, classStart),
+  );
+
+/**
+ * Cheap rejection without locks or writes: unknown, cancelled or started class, or no membership
+ * covering it. Only filters out hopeless attempts; attemptBooking re-checks all of it under locks.
+ */
+async function assertBookable(viewer: SessionUser, classId: string): Promise<void> {
+  const [cls] = await db
+    .select({ startsAt: gymClasses.startsAt, status: gymClasses.status, membershipId: memberships.id })
+    .from(gymClasses)
+    .leftJoin(memberships, coveringMembership(viewer, gymClasses.startsAt))
+    .where(eq(gymClasses.id, classId))
+    .limit(1);
+  if (!cls) throw new DomainError("NOT_FOUND");
+  if (cls.status !== "scheduled" || cls.startsAt.getTime() <= Date.now()) throw new DomainError("INVALID_STATE");
+  if (!cls.membershipId) throw new DomainError("MEMBERSHIP_REQUIRED");
+}
+
 /**
  * Books a class for the viewer. Caller must have checked role MEMBER.
+ *
+ * Before the transaction, in this order: a stored attempt (same key) is replayed and not counted;
+ * then the per-member rate limit; then assertBookable. None of them locks or stores anything, so
+ * their errors are not replayed: a retry is simply checked again.
  *
  * Idempotency: the key is claimed (INSERT ... ON CONFLICT DO NOTHING) and its outcome stored in the
  * SAME transaction as the booking. A concurrent retry with the same key blocks on the uncommitted
  * claim, then reads the committed outcome, so a retry can never create a second booking. Domain
- * errors are stored too (returned as values so the transaction commits); unexpected errors roll
+ * errors found there are stored too (returned as values so the transaction commits); unexpected errors roll
  * back and release the key, so the client may retry. Keys are scoped to the session user.
  *
- * Lock order is always: idempotency key -> class row -> membership row, so there is no cycle.
+ * Lock order is always: idempotency key -> per-user booking lock -> class row -> membership row ->
+ * booking row. Only this function takes the first two, always for the viewer's own id, and no flow
+ * that locks a class, membership or booking row then waits for them, so there is no cycle.
  */
 export async function bookClass(viewer: SessionUser, input: BookClassInput): Promise<Booking> {
   const requestHash = hashBookRequest(input.classId);
 
-  const outcome = await db
+  const outcome =
+    (await storedOutcome(db, viewer, input.idempotencyKey, requestHash)) ??
+    (await claimAndBook(viewer, input, requestHash));
+  if (!outcome.ok) throw new DomainError(outcome.code);
+  return outcome.booking;
+}
+
+async function claimAndBook(viewer: SessionUser, input: BookClassInput, requestHash: string): Promise<BookingOutcome> {
+  if (!(await hitStrictRateLimit(bookingRateKey(viewer.id), BOOKING_RATE_LIMIT, BOOKING_RATE_WINDOW_MS))) {
+    throw new DomainError("RATE_LIMITED");
+  }
+  await assertBookable(viewer, input.classId);
+
+  return db
     .transaction(async (tx): Promise<BookingOutcome> => {
       const [claimed] = await tx
         .insert(idempotencyKeys)
@@ -74,19 +146,7 @@ export async function bookClass(viewer: SessionUser, input: BookClassInput): Pro
         .returning({ id: idempotencyKeys.id });
 
       if (!claimed) {
-        const [prior] = await tx
-          .select({
-            action: idempotencyKeys.action,
-            requestHash: idempotencyKeys.requestHash,
-            response: idempotencyKeys.response,
-          })
-          .from(idempotencyKeys)
-          .where(and(eq(idempotencyKeys.userId, viewer.id), eq(idempotencyKeys.key, input.idempotencyKey)));
-        // Same key reused for a different request: refuse, write nothing.
-        if (!prior || prior.action !== BOOK_CLASS_ACTION || prior.requestHash !== requestHash) {
-          return failed("CONFLICT");
-        }
-        return bookingOutcomeSchema.parse(prior.response);
+        return (await storedOutcome(tx, viewer, input.idempotencyKey, requestHash)) ?? failed("CONFLICT");
       }
 
       const result = await attemptBooking(tx, viewer, input.classId);
@@ -98,12 +158,13 @@ export async function bookClass(viewer: SessionUser, input: BookClassInput): Pro
       if (pgErrorCode(error) === PG_UNIQUE_VIOLATION) return failed("CONFLICT");
       throw error;
     });
-
-  if (!outcome.ok) throw new DomainError(outcome.code);
-  return outcome.booking;
 }
 
 async function attemptBooking(tx: Tx, viewer: SessionUser, classId: string): Promise<BookingOutcome> {
+  // MAX_UPCOMING_BOOKINGS is a COUNT over the member's bookings of different classes, so the class
+  // lock below cannot protect it. This lock makes one member's bookings run one after another.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`booking:${viewer.id}`}, 0))`);
+
   // Why a row lock: capacity is a COUNT over many booking rows, which no UNIQUE or CHECK constraint
   // can enforce. Locking the single class row (FOR UPDATE) serialises bookings for that class only;
   // other classes are unaffected. Simpler than SERIALIZABLE + retry loops, and no counter column to
@@ -126,14 +187,7 @@ async function attemptBooking(tx: Tx, viewer: SessionUser, classId: string): Pro
   const [membership] = await tx
     .select({ id: memberships.id })
     .from(memberships)
-    .where(
-      and(
-        eq(memberships.userId, viewer.id),
-        eq(memberships.status, "active"),
-        lte(memberships.startsAt, cls.startsAt),
-        gt(memberships.endsAt, cls.startsAt),
-      ),
-    )
+    .where(coveringMembership(viewer, cls.startsAt))
     .limit(1)
     .for("share");
   if (!membership) return failed("MEMBERSHIP_REQUIRED");
@@ -143,6 +197,20 @@ async function attemptBooking(tx: Tx, viewer: SessionUser, classId: string): Pro
     .from(bookings)
     .where(and(eq(bookings.userId, viewer.id), eq(bookings.classId, cls.id)));
   if (existing?.status === "booked") return failed("CONFLICT");
+
+  const [{ upcoming }] = await tx
+    .select({ upcoming: count() })
+    .from(bookings)
+    .innerJoin(gymClasses, eq(bookings.classId, gymClasses.id))
+    .where(
+      and(
+        eq(bookings.userId, viewer.id),
+        eq(bookings.status, "booked"),
+        eq(gymClasses.status, "scheduled"),
+        gt(gymClasses.startsAt, new Date()),
+      ),
+    );
+  if (upcoming >= MAX_UPCOMING_BOOKINGS) return failed("BOOKING_LIMIT");
 
   const [{ booked }] = await tx
     .select({ booked: count() })
