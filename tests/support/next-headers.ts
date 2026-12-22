@@ -13,6 +13,8 @@ export type CookieOptions = {
 };
 
 export class CookieJar {
+  /** Client IP of this simulated browser, as the trusted proxy would report it. Unset = unknown. */
+  ip?: string;
   private readonly store = new Map<string, { value: string; options: CookieOptions }>();
   /** Options of the most recent set() per cookie, for asserting cookie flags. */
   readonly lastSet = new Map<string, { value: string; options: CookieOptions }>();
@@ -54,5 +56,6 @@ export async function cookies(): Promise<CookieJar> {
 export const TEST_ORIGIN = "http://localhost";
 
 export async function headers(): Promise<Headers> {
-  return new Headers({ origin: TEST_ORIGIN });
+  const ip = requestJar.getStore()?.ip;
+  return new Headers({ origin: TEST_ORIGIN, ...(ip ? { "x-forwarded-for": ip } : {}) });
 }
