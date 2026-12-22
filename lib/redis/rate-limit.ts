@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { createMemoryLimiter } from "./memory-limit";
 import { REDIS_UNAVAILABLE, tryRedis } from "./safe";
 
 /** Scans per scanning staff account per window. A busy door is well under one scan per second. */
@@ -9,14 +10,36 @@ export const GATE_IP_LIMIT = 120;
 export const GATE_RATE_WINDOW_MS = 60_000;
 
 export const gateStaffKey = (staffId: string) => `gym:ratelimit:gate-staff:${staffId}`;
+const hashed = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 32);
 /** Hashed so raw IPs are not stored in Redis. */
-export const gateIpKey = (ip: string) =>
-  `gym:ratelimit:gate-ip:${createHash("sha256").update(ip).digest("hex").slice(0, 32)}`;
+export const gateIpKey = (ip: string) => `gym:ratelimit:gate-ip:${hashed(ip)}`;
 
 /** Checkout attempts (renewal + purchase together) per member per window. */
 export const CHECKOUT_RATE_LIMIT = 5;
 export const CHECKOUT_RATE_WINDOW_MS = 10 * 60_000;
 export const checkoutRateKey = (userId: string) => `gym:ratelimit:checkout:${userId}`;
+
+/** Login attempts per client IP per window, whatever their outcome. */
+export const LOGIN_IP_LIMIT = 30;
+/**
+ * Failed logins per client IP + email per window. Never per email alone: the public demo account is
+ * shared, and a stranger must not be able to lock it for everyone else.
+ */
+export const LOGIN_FAILURE_LIMIT = 5;
+export const LOGIN_RATE_WINDOW_MS = 10 * 60_000;
+/** Sign-up attempts per client IP per window, whatever their outcome. Sized for shared gym Wi-Fi. */
+export const REGISTER_IP_LIMIT = 30;
+export const REGISTER_RATE_WINDOW_MS = 60 * 60_000;
+/** Booking attempts per member per window. Replays of a stored attempt are not counted. */
+export const BOOKING_RATE_LIMIT = 20;
+export const BOOKING_RATE_WINDOW_MS = 10 * 60_000;
+
+// `client` is an IP bucket (see ipRateBucket), hashed like the gate's; so is the email.
+export const loginIpKey = (client: string) => `gym:ratelimit:login-ip:${hashed(client)}`;
+export const loginFailureKey = (client: string, email: string) =>
+  `gym:ratelimit:login-fail:${hashed(`${client}|${email}`)}`;
+export const registerIpKey = (client: string) => `gym:ratelimit:register-ip:${hashed(client)}`;
+export const bookingRateKey = (userId: string) => `gym:ratelimit:booking:${userId}`;
 
 const WARN_INTERVAL_MS = 60_000;
 let lastFailOpenWarning = 0;
@@ -56,6 +79,28 @@ export async function hitRateLimit(key: string, limit: number, windowMs: number)
     return true;
   }
   return count <= limit;
+}
+
+const memoryLimiter = createMemoryLimiter();
+
+/**
+ * Like hitRateLimit, but NEVER unlimited: while Redis is unavailable the same limit is counted in
+ * this instance's memory instead. For public or abusable endpoints (login, register, booking).
+ */
+export async function hitStrictRateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
+  const count = await countInWindow(key, windowMs);
+  return (count === REDIS_UNAVAILABLE ? memoryLimiter.count(key, windowMs) : count) <= limit;
+}
+
+/** Forgets the hits counted for a key, in Redis (best effort) and in memory. */
+export async function clearRateLimit(key: string): Promise<void> {
+  memoryLimiter.clear(key);
+  await tryRedis((r) => r.del(key), 0);
+}
+
+/** Tests only: forget everything counted in memory while Redis was down. */
+export function resetMemoryLimiterForTests() {
+  memoryLimiter.reset();
 }
 
 /** Tests only: reset the once-per-interval warning throttle. */

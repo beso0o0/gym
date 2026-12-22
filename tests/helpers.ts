@@ -33,7 +33,12 @@ export function as<T>(jar: CookieJar, fn: () => Promise<T>): Promise<T> {
   return withCookies(jar, fn);
 }
 
-export const anonymous = () => new CookieJar();
+/** A signed-out browser, optionally at a given client IP. */
+export function anonymous(ip?: string): CookieJar {
+  const jar = new CookieJar();
+  jar.ip = ip;
+  return jar;
+}
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;

@@ -2,6 +2,7 @@ import type { ActionError } from "@/lib/action-result";
 
 const ERROR_MESSAGES: Record<ActionError, string> = {
   CLASS_FULL: "This class is already full.",
+  BOOKING_LIMIT: "You can have up to 5 upcoming bookings. Cancel one to book another.",
   MEMBERSHIP_REQUIRED: "You need an active membership covering this class date to book.",
   CONFLICT: "You already have a booking for this class.",
   INVALID_STATE: "This class is no longer open for booking.",

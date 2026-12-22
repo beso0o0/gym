@@ -39,6 +39,13 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
 
       if (res.error === "INTERNAL") {
         setError(formatActionError("INTERNAL"));
+      } else if (res.error === "RATE_LIMITED") {
+        // Says nothing about the account: unknown emails are limited the same way.
+        setError(
+          isLogin
+            ? formatActionError("RATE_LIMITED")
+            : "Too many sign-ups from this network. Please try again in an hour.",
+        );
       } else if (isLogin) {
         // Every other login failure shows one generic message (never reveals whether the email exists).
         setError("Invalid email or password");

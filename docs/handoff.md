@@ -1,42 +1,44 @@
 # Handoff
 
 ## Branch
-feat/deploy-vercel (from develop @ 52345bc). Not pushed. Runbook: [docs/DEPLOY.md](DEPLOY.md).
+feat/public-abuse-limits (from develop @ fac04da). Not committed, not pushed. No migration, no new env variable.
 
 ## Done
-- **Free-tier deploy prep** (Vercel Hobby fra1, Neon Free pooled/direct, Upstash rediss://, Stripe test mode only):
-  - `db/index.ts`: postgres-js `prepare: false` (PgBouncer transaction mode), max 5 in production / 10 locally, `idle_timeout` 20 s, `max_lifetime` 30 min, `connect_timeout` 10 s. All advisory locks were already transaction-scoped.
-  - `lib/env.ts`: `sk_test_` required in **every** environment, production included (owner decision: never live mode; the webhook livemode guard is off under NODE_ENV=production). With `VERCEL_ENV` set: a localhost `DATABASE_URL` is refused and `REDIS_URL` must be `rediss://`. Local `next build` is unaffected. New pure `parseServerEnv()`.
-  - `scripts/seed-guard.ts` + `scripts/seed.ts`: a hosted DB is seeded only with an explicit opt-in. `SEED_REMOTE_HOST` must equal the DB host exactly, and `SEED_PASSWORD` must be ≥16 chars and not the dev password. Never printed. Production and test DBs are still refused. Seed vars are Zod-parsed; the seed client uses `prepare: false`.
-  - `.env.example`: names only (VERCEL_ENV note, SEED_* commented, HOPS=1 on Vercel).
-  - Tests: new `tests/env.test.ts` (7), `tests/seed-guard.test.ts` +6.
-- Unchanged on purpose: `lib/redis/client.ts` (ioredis handles rediss:// and the timeouts are fine in-region), `drizzle.config.ts` (a session `DATABASE_URL` overrides `.env`), `next.config.ts` (no `allowedOrigins` needed on Vercel).
-- Verified: dry-run `pnpm db:seed` against a fake remote host refuses without the opt-in, with a host mismatch, and with a short password (exit 1, no connection made). `pnpm build` passes locally.
+- **Abuse limits for the public site** (review findings 1, 6, 7). All limits are named constants in `lib/redis/rate-limit.ts`:
+  - Login: 30 attempts / 10 min per IP, then 5 failures / 10 min per IP + email. Never per email alone (the demo account is shared). The failure is counted before argon2 and forgotten on success, so parallel guesses cannot slip past.
+  - Register: 30 attempts / hour per IP (owner decision: shared gym Wi-Fi), checked before argon2.
+  - Booking: 20 attempts / 10 min per member. Replays of a stored key are answered first and not counted.
+  - `hitStrictRateLimit`: like `hitRateLimit`, but with Redis down it counts in memory (`lib/redis/memory-limit.ts`, at most 10,000 keys) instead of failing open. Gate and checkout limits are unchanged.
+  - `ipRateBucket` (`lib/gate/client-ip.ts`) groups IPv6 by /64. The IP comes from the existing `GATE_TRUSTED_PROXY_HOPS` (owner: already `1` in Vercel production). An unknown IP uses one shared bucket; the limit is never skipped.
+- **Booking** (`lib/data/bookings.ts`): order is replay -> rate limit -> plan/class check without locks or writes -> transaction. In the transaction: idempotency key -> per-user advisory lock (`booking:<userId>`) -> class row -> membership row. Max 5 upcoming bookings per member (`MAX_UPCOMING_BOOKINGS`), new error `BOOKING_LIMIT`.
+- UI messages for login, sign-up and the booking cap.
+- Tests: `tests/auth-rate-limit.test.ts` (12), `tests/booking-limits.test.ts` (10). The fake `next/headers` supports a client IP per browser (`anonymous(ip)`).
 
 ## Pending
-- Owner: review, then push and open a PR into develop. After the promote to main, do the dashboard steps in `docs/DEPLOY.md` §3 in order.
-- Not verified here (needs the live services): Upstash support for `PEXPIRE … NX`, Neon `channel_binding` URL param vs postgres-js, pnpm 12 detection on Vercel, and the whole live smoke test (DEPLOY.md §4).
-- Security audit lows (this branch): no `sslmode=require` check on Vercel; `isLocalUrl` misses 0.0.0.0, 127/8 and private ranges; seed reads `process.env` (Zod-parsed); a remote re-seed resets the demo accounts' plan and bookings; the DEPLOY.md BSTR snippet leaves a plaintext copy in memory.
-- Carried over: route livemode guard should compare against the key mode before going live; Copy token visible in production; webhook event fields not Zod-parsed; no rate limit on token minting or freeze/unfreeze; checkout-limit lows from the previous audit.
-- `docs/ARCHITECTURE.md` does not mention the deploy topology (outside the allowed file list).
+- `docs/DEPLOY.md` still describes `GATE_TRUSTED_PROXY_HOPS` as a gate-only setting; login and sign-up limits now depend on it too.
+- Security audit lows (this branch): with Redis down or on a cold instance's first call, limits count per instance; parallel bookings by one member can briefly wait on several pooled connections (bounded by the rate limit); IPs and emails in Redis keys are hashed without a secret.
+- Review findings not done yet: no class-management UI and re-seed keeps strangers' bookings (2), admin renewal date (3), freezing a future plan (4), flagged payments cannot be resolved (5), DB timeouts (8), lost cache invalidation on a cold Redis client (9), error pages (10), bookings kept on freeze (11), future plans shown as active (12).
+- `idempotency_keys`, `stripe_events` and expired sessions are never cleaned up.
+- Carried over: route livemode guard before going live; no rate limit on check-in codes or freeze/unfreeze; webhook event fields not Zod-parsed; no `sslmode=require` check on Vercel; `docs/ARCHITECTURE.md` outdated (Redis, deploy topology).
+- Not verified (needs the live services): Upstash support for `PEXPIRE ... NX`, Neon `channel_binding`, the live smoke test (DEPLOY.md §4). If `PEXPIRE ... NX` is not supported, the new limits fall back to memory.
 
 ## Known issues
-- First Redis call on a cold function instance (or after a reconnect) misses while TLS connects (`enableOfflineQueue: false`), and that request takes the safe fallback.
+- First Redis call on a cold function instance misses while TLS connects (`enableOfflineQueue: false`); that request takes the fallback.
+- The seed gives Nour 4 upcoming bookings, so demo visitors can book only one more class before the cap of 5.
 - Vercel Hobby is personal/non-commercial only.
 - Approved exceptions (owner decision) to "TRAINER: assigned members only": a TRAINER can freeze/unfreeze and search ANY member, and scan any member at the gate.
 - Git Bash: prefix `git show <rev>:path` with `MSYS_NO_PATHCONV=1`.
 
 ## Quality gates
-- pnpm lint: pass
-- pnpm typecheck: pass
-- pnpm test: pass (26 files, 237 tests)
-- pnpm build: pass (local)
+- pnpm verify: exit 0 (lint, typecheck, 28 files / 259 tests)
+- pnpm build: exit 0 (local)
 
 ## Manual test checklist
-- [ ] Local unchanged: `pnpm dev`, then sign in as Nour, Karim and Mona with the dev password. Check-in, booking and checkout work.
-- [ ] Local `pnpm db:seed` (no SEED_* set) still seeds and prints the dev password.
-- [ ] A `sk_live_`-shaped key in `.env` → `pnpm dev` refuses to start with `STRIPE_SECRET_KEY` named, value not shown.
-- [ ] Forbidden/IDOR/concurrency: no app logic changed; the existing suite covers it (237 pass). On the live URL, run the DEPLOY.md §4 smoke test: unauthenticated gate POST → 401, `/staff` → `/login`, token replay → REPLAYED, a second check-in → COOLDOWN.
+- [ ] Wrong password 5 times, then the right one -> "Too many attempts. Try again in a few minutes."
+- [ ] Sign up and sign in normally; no message appears.
+- [ ] As Nour: book one more class (5 upcoming), then another -> the 5-bookings message. Cancel one, then book again.
+- [ ] As Karim (no plan): "Membership needed" is still shown instead of Book.
+- [ ] `docker compose stop redis`: login and booking still work, and are still limited. Start it again.
 
 ## Next step
-Owner: review the diff on `feat/deploy-vercel`, push, open the PR into develop. After it reaches main, follow `docs/DEPLOY.md` §3 steps 2–9.
+Owner: review the diff, then commit, push and open the PR into develop.
