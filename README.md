@@ -1,36 +1,115 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Volt Gym: Gym Management System
 
-## Getting Started
+A web app for one gym to manage memberships, class bookings and door check-in, with separate views for members, trainers and admins.
 
-First, run the development server:
+**Live:** https://gym-nine-phi-61.vercel.app
+
+**Try it:** sign up, open the membership page, choose to get a membership and pay through Stripe Checkout.
+Stripe runs in test mode, so use a Stripe test card. No real money is charged.
+
+## What each role can do
+
+**Member** (every new sign-up)
+
+- Buy a 30-day plan, and renew it in its last 3 days or after it expires.
+- Browse classes for the next 28 days, then book or cancel. Cancelling closes 2 hours before the class.
+- Hold up to 5 upcoming bookings.
+- Show a short-lived QR code to check in at the door.
+
+**Trainer**
+
+- See their own classes and the names of the members booked into them.
+- Check members in by pasting their code.
+- Search any member, and freeze or unfreeze any membership (coaches handle this at the desk).
+
+**Admin**
+
+- Everything on the trainer desk, including coaching their own classes.
+- See all members with email and plan.
+- Add, renew, freeze and unfreeze plans.
+- See paid payments that could not be applied to a membership.
+
+## Engineering decisions
+
+**1. Role and ownership checks live inside the queries** ([lib/data/scopes.ts](lib/data/scopes.ts))
+Queries on a user's bookings, memberships and classes put the viewer's scope in the `WHERE` clause.
+A row is never fetched first and checked afterwards, so someone else's ID returns "not found".
+
+**2. Booking is idempotent and uses locks** ([lib/data/bookings.ts](lib/data/bookings.ts))
+A retried request with the same key gets the first result back instead of booking twice.
+Capacity is a count over many rows, so the class row is locked to stop two people taking the last seat.
+
+**3. Sessions are stored as hashes** ([lib/auth/session.ts](lib/auth/session.ts))
+The browser holds a random token and the database holds only its SHA-256 hash,
+so the sessions table alone is not enough to sign in. Passwords are hashed with argon2id.
+
+**4. QR check-in cannot be replayed** ([lib/gate/token.ts](lib/gate/token.ts), [lib/data/check-ins.ts](lib/data/check-ins.ts))
+The code is signed with HMAC and expires after 60 seconds, so it cannot be forged or saved for later.
+Each code works once: Redis rejects repeats quickly, and a unique constraint in Postgres is the real guarantee.
+
+**5. Redis rate limits with a plan for when Redis is down** ([lib/redis/rate-limit.ts](lib/redis/rate-limit.ts))
+Login, sign-up, booking, checkout and the gate are rate limited. Each fails in the way that suits it:
+
+- Login, sign-up and booking count in process memory instead, so they are never unlimited.
+- Checkout counts recent payment rows in Postgres.
+- The gate allows the scan, because blocking it would lock members out. Postgres still blocks replays.
+
+**6. A payment counts only when the Stripe webhook says so** ([app/api/stripe/webhook/route.ts](app/api/stripe/webhook/route.ts), [lib/payments/webhook.ts](lib/payments/webhook.ts))
+Returning from Checkout proves nothing, so the app waits for a signed event from Stripe.
+The event ID is saved in the same transaction as the change, so a redelivered event does nothing.
+
+## Stack
+
+- Next.js 16 (App Router), React 19, TypeScript (strict), Tailwind CSS 4
+- PostgreSQL 17 with Drizzle ORM, Redis 7, Zod
+- Stripe Checkout (test mode), Vitest, pnpm 12, Node 24
+- Hosted on Vercel, with Neon (Postgres) and Upstash (Redis)
+
+## Run it locally
+
+You need Node 24, pnpm 12, Docker and a Stripe test-mode account.
+
+Copy `.env.example` to `.env` and fill in these variables:
+
+- Database: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, `TEST_DATABASE_URL`
+- Redis: `REDIS_URL`
+- Check-in: `GATE_TOKEN_SECRET` (at least 32 characters)
+- Stripe: `STRIPE_SECRET_KEY` (test keys only), `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID` (a one-time price)
+
+Optional settings are explained in [.env.example](.env.example). Then:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
+docker compose up -d
+pnpm db:migrate
+pnpm db:seed
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000. `pnpm db:seed` adds demo users and classes.
+For payments to activate a plan locally, Stripe events must reach `/api/stripe/webhook`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Tests and CI
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+pnpm verify   # lint, typecheck, test
+```
 
-## Learn More
+The last recorded run in [docs/handoff.md](docs/handoff.md) passed lint, typecheck and 259 tests in 28 files.
 
-To learn more about Next.js, take a look at the following resources:
+The tests run against a real Postgres and Redis. They cover:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- Forbidden roles and access to other users' data
+- Racing for the last seat, repeated requests and repeated check-ins
+- Membership and payment state changes, including the Stripe webhook
+- Rate limits, also with Redis down
+- Invalid input and unsafe configuration
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+[CI](.github/workflows/ci.yml) runs `pnpm verify` on pull requests into `develop` and `main`, and on pushes to `develop`.
+When it passes on `develop`, a [second workflow](.github/workflows/promote.yml) opens the pull request to `main` and enables auto-merge.
 
-## Deploy on Vercel
+## Known limits
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- There is no screen to create or edit classes. They come from the seed script, dated within 5 days of the run, so the live schedule can be empty.
+- The gate screen has no camera scanner: staff paste the member's code.
+- Admins can see payments that were not applied, but cannot resolve them in the app.
