@@ -22,8 +22,8 @@ const seedEnvSchema = z.object({
 
 /**
  * Seed. Safe to run any number of times: it brings the demo data back to a known state.
- * Local by default. A hosted demo database only with the explicit opt-in (see scripts/seed-guard.ts
- * and docs/DEPLOY.md): SEED_REMOTE_HOST = the exact DATABASE_URL host, plus SEED_PASSWORD (members)
+ * Local by default. A hosted demo database only with the explicit opt-in (see scripts/seed-guard.ts):
+ * SEED_REMOTE_HOST = the exact DATABASE_URL host, plus SEED_PASSWORD (members)
  * and SEED_OWNER_PASSWORD (the owner).
  *   - Users: created once (never overwritten), except the owner account (Mona): the role is always
  *     set to ADMIN (gym owner who also coaches, one staff portal at /staff), and a remote seed also
