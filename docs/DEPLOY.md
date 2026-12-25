@@ -39,6 +39,8 @@ Notes:
 | `STRIPE_PRICE_ID` | no | the test-mode one-time Price ID (`price_…`) |
 | `GATE_TRUSTED_PROXY_HOPS` | no | `1` |
 | `GATE_COOLDOWN_SECONDS` | no | optional, default 300 |
+| `DEMO_LOGIN_EMAIL` | no | optional: a seeded MEMBER email, shown publicly on the login page |
+| `DEMO_LOGIN_PASSWORD` | no | that member's password. Public, so set both only after step 4 has given the owner a different password |
 
 Do **not** set: `NODE_ENV` (Vercel sets `production`), `VERCEL_ENV` (Vercel sets it), `TEST_DATABASE_URL`, `POSTGRES_*`, `GATE_TOKEN_SECRET_PREVIOUS*` (only during a key rotation), `SEED_*`.
 
@@ -72,21 +74,24 @@ select table_name from information_schema.tables where table_schema = 'public' o
 Running `pnpm db:migrate` again must apply nothing.
 
 ### 4) Demo accounts on Neon (direct URL, explicit opt-in)
-`pnpm db:seed` refuses any non-local host unless **both** are set for this session:
+`pnpm db:seed` refuses any non-local host unless **all three** are set for this session:
 - `SEED_REMOTE_HOST`: exactly the host part of the URL (e.g. the `ep-…aws.neon.tech` part, without user, password, port or path). Not secret.
-- `SEED_PASSWORD`: the password for all three demo accounts, ≥ 16 characters, not the local dev password. Never printed.
+- `SEED_PASSWORD`: the password for the two demo members, ≥ 16 characters, not the local dev password. Never printed.
+- `SEED_OWNER_PASSWORD`: the password for the owner (ADMIN), same rules and different from `SEED_PASSWORD`. Keep it private. Never printed.
 
 ```powershell
 $s = Read-Host "Neon DIRECT url" -AsSecureString
 $env:DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
 $env:SEED_REMOTE_HOST = Read-Host "Neon host (ep-...neon.tech)"
-$p = Read-Host "Demo account password (16+ chars)" -AsSecureString
+$p = Read-Host "Demo member password (16+ chars)" -AsSecureString
 $env:SEED_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($p))
+$o = Read-Host "Owner password (16+ chars, different)" -AsSecureString
+$env:SEED_OWNER_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($o))
 pnpm db:seed
-Remove-Item Env:DATABASE_URL, Env:SEED_REMOTE_HOST, Env:SEED_PASSWORD; Remove-Variable s, p
+Remove-Item Env:DATABASE_URL, Env:SEED_REMOTE_HOST, Env:SEED_PASSWORD, Env:SEED_OWNER_PASSWORD; Remove-Variable s, p, o
 ```
 
-Creates `coach.mona@gym.local` (ADMIN: owner and coach), `nour@gym.local` (active plan), `karim@gym.local` (no plan), 8 classes and 4 bookings. Users are created once: re-running resets the plan, classes and bookings, but does **not** change an existing password. The site is public, so keep Mona's password private.
+Creates `coach.mona@gym.local` (ADMIN: owner and coach), `nour@gym.local` (active plan), `karim@gym.local` (no plan), 8 classes and 4 bookings. Users are created once: re-running resets the plan, classes and bookings and does **not** change a member's existing password. It **does** set the owner's password to `SEED_OWNER_PASSWORD` and signs the owner out. The site is public, so keep the owner password private.
 
 Still refused even with the opt-in: `NODE_ENV=production`, any `*_test` database, a database matching `TEST_DATABASE_URL`.
 

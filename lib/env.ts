@@ -47,6 +47,16 @@ const serverEnvSchema = z
     STRIPE_WEBHOOK_SECRET: z.string().regex(/^whsec_[A-Za-z0-9]+$/, "must be a Stripe webhook secret (whsec_...)"),
     /** The one-time Price charged for one membership renewal. A price ID, not a product ID. */
     STRIPE_PRICE_ID: z.string().regex(/^price_[A-Za-z0-9]+$/, "must be a Stripe price ID (price_...), not a product ID"),
+    /**
+     * Demo account shown on the login page. Public by design: anyone can read it, so it must be a
+     * MEMBER account whose password no staff account uses. Unset = nothing is shown.
+     */
+    DEMO_LOGIN_EMAIL: optional(z.email()),
+    DEMO_LOGIN_PASSWORD: optional(z.string().max(256)),
+  })
+  .refine((e) => (e.DEMO_LOGIN_EMAIL === undefined) === (e.DEMO_LOGIN_PASSWORD === undefined), {
+    message: "set together with DEMO_LOGIN_EMAIL",
+    path: ["DEMO_LOGIN_PASSWORD"],
   })
   .refine(
     (e) => (e.GATE_TOKEN_SECRET_PREVIOUS === undefined) === (e.GATE_TOKEN_SECRET_PREVIOUS_UNTIL === undefined),

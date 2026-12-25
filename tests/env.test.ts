@@ -35,6 +35,15 @@ function errorOf(fn: () => unknown): string {
 }
 
 describe("server env validation", () => {
+  it("takes the demo login as a pair: both set, or neither", () => {
+    const demo = { DEMO_LOGIN_EMAIL: "member@example.test", DEMO_LOGIN_PASSWORD: "public-demo-password" };
+    expect(parseServerEnv({ ...LOCAL, ...demo }).DEMO_LOGIN_EMAIL).toBe(demo.DEMO_LOGIN_EMAIL);
+    expect(parseServerEnv({ ...LOCAL, DEMO_LOGIN_EMAIL: "", DEMO_LOGIN_PASSWORD: "" }).DEMO_LOGIN_EMAIL).toBeUndefined();
+    for (const half of [{ DEMO_LOGIN_EMAIL: demo.DEMO_LOGIN_EMAIL }, { DEMO_LOGIN_PASSWORD: demo.DEMO_LOGIN_PASSWORD }]) {
+      expect(errorOf(() => parseServerEnv({ ...LOCAL, ...half }))).toMatch(/DEMO_LOGIN_PASSWORD/);
+    }
+  });
+
   it("accepts the local Docker setup and a correct hosted (Vercel) setup", () => {
     expect(parseServerEnv(LOCAL).NODE_ENV).toBe("development");
     const hosted = parseServerEnv(HOSTED);
