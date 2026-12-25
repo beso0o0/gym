@@ -6,7 +6,7 @@ claude/friendly-hopper-ph5cmz (with develop @ 9185c8d merged in). No migration.
 ## Done
 - README written and merged into develop (PR #24).
 - **Demo login** (this branch): the login page shows a demo member account when `DEMO_LOGIN_EMAIL` and `DEMO_LOGIN_PASSWORD` are both set; nothing is shown otherwise. No password is in the repo.
-- **Seed:** a remote seed now needs `SEED_OWNER_PASSWORD` (16+ characters, different from `SEED_PASSWORD`). It sets the owner's password on every remote run and deletes the owner's sessions. Member passwords are still set only when the account is created. Local seed unchanged.
+- **Seed:** a remote seed now needs `SEED_OWNER_PASSWORD` (16+ characters, different from `SEED_PASSWORD`). Every remote run sets the owner's and the two demo members' passwords, and deletes the owner's sessions. Local seed unchanged.
 
 ## Pending
 - Owner, **in this order**: (1) run the remote seed from this branch with a new owner password (variables are listed in `.env.example`), (2) set `DEMO_LOGIN_EMAIL` and `DEMO_LOGIN_PASSWORD` in Vercel Production, (3) merge the PR and get it to `main`.

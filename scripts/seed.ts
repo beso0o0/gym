@@ -25,9 +25,9 @@ const seedEnvSchema = z.object({
  * Local by default. A hosted demo database only with the explicit opt-in (see scripts/seed-guard.ts):
  * SEED_REMOTE_HOST = the exact DATABASE_URL host, plus SEED_PASSWORD (members)
  * and SEED_OWNER_PASSWORD (the owner).
- *   - Users: created once (never overwritten), except the owner account (Mona): the role is always
- *     set to ADMIN (gym owner who also coaches, one staff portal at /staff), and a remote seed also
- *     sets the owner password again and signs the owner out everywhere.
+ *   - Users: created once. A local seed never overwrites them, except the owner's (Mona) role, which
+ *     is always set to ADMIN (gym owner who also coaches, one staff portal at /staff). A remote seed
+ *     also sets all three passwords again, and signs the owner out everywhere.
  *   - Nour's membership, the 8 classes and the 4 bookings: reset on every run, so the schedule is
  *     always in the future and cancelled/extra bookings from click-through testing are cleared.
  *   - It only ever touches rows with the fixed seed ids below (and bookings of the seeded members
@@ -130,6 +130,13 @@ async function seed() {
           { id: SEED_IDS.memberKarim, email: "karim@gym.local", name: "Karim Tarek", role: schema.ROLE.MEMBER, passwordHash },
         ])
         .onConflictDoNothing();
+      // A remote seed is also how a hosted demo password is changed: there is no password screen.
+      if (target.mode === "remote") {
+        await tx
+          .update(schema.users)
+          .set({ passwordHash })
+          .where(inArray(schema.users.id, [SEED_IDS.memberNour, SEED_IDS.memberKarim]));
+      }
 
       // Nour always has an active plan covering the next month; Karim intentionally has none.
       const membership = {
@@ -186,7 +193,7 @@ async function seed() {
     if (target.mode === "local") console.log(`Local dev password for all of them: ${DEV_SEED_PASSWORD}`);
     else {
       console.log("Passwords: SEED_PASSWORD (members) and SEED_OWNER_PASSWORD (owner), not printed.");
-      console.log("The owner password was set now; existing member accounts keep their old password.");
+      console.log("All three accounts now use these passwords.");
     }
   } finally {
     await client.end();
