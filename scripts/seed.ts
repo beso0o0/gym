@@ -5,6 +5,7 @@ import postgres from "postgres";
 import { z } from "zod";
 import * as schema from "../db/schema";
 import { hashPassword } from "../lib/auth/password";
+import { SEED_MEMBERSHIP_NOUR_ID, SEED_USER_IDS } from "../lib/demo/seed-ids";
 import { env } from "../lib/env";
 import { cairoWallTime } from "../lib/ui/dates";
 import { assertSeedTarget, DEV_SEED_PASSWORD } from "./seed-guard";
@@ -37,12 +38,9 @@ const seedEnvSchema = z.object({
  * A remote seed uses SEED_PASSWORD and SEED_OWNER_PASSWORD instead and never prints them.
  */
 
-// ...0001 was the old admin@gym.local demo account; it is no longer seeded (an existing row is left alone).
 const SEED_IDS = {
-  owner: "10000000-0000-4000-8000-000000000002", // Mona: owner (ADMIN) and coach
-  memberNour: "10000000-0000-4000-8000-000000000003",
-  memberKarim: "10000000-0000-4000-8000-000000000004",
-  membershipNour: "20000000-0000-4000-8000-000000000001",
+  ...SEED_USER_IDS,
+  membershipNour: SEED_MEMBERSHIP_NOUR_ID,
   classes: [
     "30000000-0000-4000-8000-000000000001",
     "30000000-0000-4000-8000-000000000002",

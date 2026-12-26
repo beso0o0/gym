@@ -53,6 +53,8 @@ const serverEnvSchema = z
      */
     DEMO_LOGIN_EMAIL: optional(z.email()),
     DEMO_LOGIN_PASSWORD: optional(z.string().max(256)),
+    /** Vercel Cron sends it as a Bearer token to /api/cron/refresh-demo. Unset = that route refuses to run. */
+    CRON_SECRET: optional(z.string().min(32, "must be at least 32 characters")),
   })
   .refine((e) => (e.DEMO_LOGIN_EMAIL === undefined) === (e.DEMO_LOGIN_PASSWORD === undefined), {
     message: "set together with DEMO_LOGIN_EMAIL",
