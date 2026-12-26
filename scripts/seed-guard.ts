@@ -15,11 +15,16 @@ export type SeedTarget = {
    * Unset = local only (the default).
    */
   remoteHost?: string | undefined;
-  /** Password for the seeded accounts. Required with remoteHost; ignored for a local database. */
+  /** Password for the seeded member accounts. Required with remoteHost; ignored for a local database. */
   password?: string | undefined;
+  /**
+   * Password for the seeded owner (ADMIN). Required with remoteHost and different from `password`,
+   * which may be shown publicly as a demo login. Ignored for a local database.
+   */
+  ownerPassword?: string | undefined;
 };
 
-export type SeedMode = { mode: "local" } | { mode: "remote"; host: string; password: string };
+export type SeedMode = { mode: "local" } | { mode: "remote"; host: string; password: string; ownerPassword: string };
 
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
 
@@ -31,10 +36,17 @@ function locate(url: string) {
 /**
  * Throws unless it is safe to seed: not production, never the test database (the one the Vitest
  * suite truncates), and a local database host unless the remote opt-in matches the target host
- * and comes with a strong, non-default password. Messages name hosts and databases only, never
- * credentials or the password.
+ * and comes with two strong, non-default, different passwords (members and owner). Messages name
+ * hosts and databases only, never credentials or a password.
  */
-export function assertSeedTarget({ nodeEnv, databaseUrl, testDatabaseUrl, remoteHost, password }: SeedTarget): SeedMode {
+export function assertSeedTarget({
+  nodeEnv,
+  databaseUrl,
+  testDatabaseUrl,
+  remoteHost,
+  password,
+  ownerPassword,
+}: SeedTarget): SeedMode {
   if (nodeEnv === "production") {
     throw new Error("Refusing to run db:seed when NODE_ENV=production.");
   }
@@ -60,11 +72,20 @@ export function assertSeedTarget({ nodeEnv, databaseUrl, testDatabaseUrl, remote
   if (remoteHost !== target.host) {
     throw new Error(`Refusing to run db:seed: SEED_REMOTE_HOST does not match the DATABASE_URL host "${target.host}".`);
   }
-  if (password === undefined || password.length < REMOTE_SEED_PASSWORD_MIN) {
-    throw new Error(`Refusing to run db:seed remotely: SEED_PASSWORD must be at least ${REMOTE_SEED_PASSWORD_MIN} characters.`);
+  const members = remotePassword("SEED_PASSWORD", password);
+  const owner = remotePassword("SEED_OWNER_PASSWORD", ownerPassword);
+  if (owner === members) {
+    throw new Error("Refusing to run db:seed remotely: SEED_OWNER_PASSWORD must differ from SEED_PASSWORD.");
   }
-  if (password === DEV_SEED_PASSWORD) {
-    throw new Error("Refusing to run db:seed remotely with the documented local dev password.");
+  return { mode: "remote", host: target.host, password: members, ownerPassword: owner };
+}
+
+function remotePassword(name: string, value: string | undefined): string {
+  if (value === undefined || value.length < REMOTE_SEED_PASSWORD_MIN) {
+    throw new Error(`Refusing to run db:seed remotely: ${name} must be at least ${REMOTE_SEED_PASSWORD_MIN} characters.`);
   }
-  return { mode: "remote", host: target.host, password };
+  if (value === DEV_SEED_PASSWORD) {
+    throw new Error(`Refusing to run db:seed remotely: ${name} is the documented local dev password.`);
+  }
+  return value;
 }

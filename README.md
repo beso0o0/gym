@@ -6,6 +6,7 @@ A web app for one gym to manage memberships, class bookings and door check-in, w
 
 **Try it:** sign up, open the membership page, choose to get a membership and pay through Stripe Checkout.
 Stripe runs in test mode, so use a Stripe test card. No real money is charged.
+To look around without signing up, use the demo member account shown on the login page.
 
 ## What each role can do
 
@@ -95,7 +96,7 @@ For payments to activate a plan locally, Stripe events must reach `/api/stripe/w
 pnpm verify   # lint, typecheck, test
 ```
 
-The last recorded run in [docs/handoff.md](docs/handoff.md) passed lint, typecheck and 259 tests in 28 files.
+The last recorded run in [docs/handoff.md](docs/handoff.md) passed lint, typecheck and 261 tests in 28 files.
 
 The tests run against a real Postgres and Redis. They cover:
 
