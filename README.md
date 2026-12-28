@@ -13,8 +13,8 @@ A web app for one gym to manage memberships, class bookings and door check-in, w
 - **Admin** (Mona) can explore the staff portal and manage members, including new sign-ups.
 
 **Or sign up**, open the Membership page, choose **Get a membership** and pay with Stripe's test card
-`4242 4242 4242 4242` (any future date and CVC). Stripe runs in test mode, so no real money is charged.
-Visitors can see names, so register with a made-up name, email and password.
+`4242 4242 4242 4242` (any future date, CVC and postcode). Stripe runs in test mode, so no real money is charged.
+If Stripe asks for a phone number, untick "Save my information". Visitors can see names, so register with made-up details.
 
 ## What each role can do
 
