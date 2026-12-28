@@ -4,7 +4,12 @@ A web app for one gym to manage memberships, class bookings and door check-in, w
 
 **Live:** https://gym-nine-phi-61.vercel.app
 
-**Try it** with either shared demo account. Both sets of credentials are on the sign-in page.
+**Try it** with either shared demo account.
+
+| Account | Email | Password |
+|---|---|---|
+| Member | `nour@gym.local` | `VoltGymDemo2026!` |
+| Admin | `coach.mona@gym.local` | `VoltGymAdmin2026!` |
 
 - **Member** (Nour) starts each day with an active plan and room for three more bookings.
 - **Admin** (Mona) can explore the staff portal and manage members, including new sign-ups.
@@ -63,10 +68,21 @@ The event ID is saved in the same transaction as the change, so a redelivered ev
 
 ## Stack
 
-- Next.js 16 (App Router), React 19, TypeScript (strict), Tailwind CSS 4
-- PostgreSQL 17 with Drizzle ORM, Redis 7, Zod
-- Stripe Checkout (test mode), Vitest, pnpm 12, Node 24
-- Hosted on Vercel, with Neon (Postgres) and Upstash (Redis)
+| Technology | Used for |
+|---|---|
+| Next.js 16 (App Router), React 19, TypeScript (strict) | Pages, server actions and route handlers |
+| Tailwind CSS 4 | Styling |
+| PostgreSQL 17 with Drizzle ORM | Data, constraints and migrations |
+| Redis 7 | Rate limits, repeated check-in codes and a membership cache |
+| Zod | Validating input and environment variables |
+| Stripe Checkout (test mode) | Payments, confirmed by a signed webhook |
+| Vitest | Tests against a real Postgres and Redis |
+| Docker Compose | Postgres and Redis for local development (the app itself runs outside Docker) |
+| GitHub Actions | CI and promotion to `main` |
+| Vercel | Hosting, deployments and the daily cron job |
+| Neon and Upstash | Hosted Postgres and Redis |
+
+Built with pnpm 12 on Node 24.
 
 ## Run it locally
 
@@ -92,7 +108,7 @@ pnpm dev
 Open http://localhost:3000. `pnpm db:seed` adds demo users and classes.
 For payments to activate a plan locally, Stripe events must reach `/api/stripe/webhook`.
 
-## Tests and CI
+## Tests, CI and CD
 
 ```bash
 pnpm verify   # lint, typecheck, test
@@ -108,8 +124,14 @@ The tests run against a real Postgres and Redis. They cover:
 - Rate limits, also with Redis down
 - Invalid input and unsafe configuration
 
-[CI](.github/workflows/ci.yml) runs `pnpm verify` on pull requests into `develop` and `main`, and on pushes to `develop`.
-When it passes on `develop`, a [second workflow](.github/workflows/promote.yml) opens the pull request to `main` and enables auto-merge.
+**Continuous integration:** [CI](.github/workflows/ci.yml) starts Postgres 17 and Redis 7 containers and runs `pnpm verify`
+on pull requests into `develop` and `main`, and on pushes to `develop`.
+
+**Continuous delivery:**
+
+1. Work reaches `develop` through a pull request.
+2. When CI passes on `develop`, a [second workflow](.github/workflows/promote.yml) opens a pull request to `main` and enables auto-merge.
+3. Vercel builds and deploys `main` only ([vercel.json](vercel.json)).
 
 ## Known limits
 

@@ -30,6 +30,8 @@ export type AdminMemberRow = {
   endsAt: Membership["endsAt"] | null;
   /** Name of the staff user who froze the current plan; null unless state is frozen (or unknown). */
   frozenByName: string | null;
+  /** The public demo admin may not freeze the shared demo member (enforced in freezeMembership). */
+  freezeLocked: boolean;
 };
 
 /** What the freeze desk (TRAINER or ADMIN) sees: no email, plan or payment data. */
@@ -117,6 +119,7 @@ async function queryMembers(viewer: SessionUser, query: AdminMembersQuery): Prom
       plan: r.plan,
       endsAt: r.endsAt,
       frozenByName: r.frozenByName,
+      freezeLocked: publicAdmin && r.userId === SEED_USER_IDS.memberNour,
     })),
     total: rows[0]?.total ?? 0,
     page,
