@@ -2,9 +2,7 @@
 
 A web app for one gym to manage memberships, class bookings and door check-in, with separate views for members, trainers and admins.
 
-**Live:** https://gym-nine-phi-61.vercel.app
-
-**Try it** with either shared demo account.
+**Live:** https://gym-nine-phi-61.vercel.app. Try it with either shared demo account:
 
 | Account | Email | Password |
 |---|---|---|
@@ -13,25 +11,25 @@ A web app for one gym to manage memberships, class bookings and door check-in, w
 
 - **Member** (Nour) starts each day with an active plan and room for three more bookings.
 - **Admin** (Mona) can explore the staff portal and manage members, including new sign-ups.
-  Visitors can see names, so use a made-up name, email and password if you register.
+
+**Or sign up**, open the Membership page, choose **Get a membership** and pay with Stripe's test card
+`4242 4242 4242 4242` (any future date and CVC). Stripe runs in test mode, so no real money is charged.
+Visitors can see names, so register with a made-up name, email and password.
 
 ## What each role can do
 
 **Member** (every new sign-up)
-
 - Buy a 30-day plan, and renew it in its last 3 days or after it expires.
 - Browse classes for the next 28 days, then book or cancel. Cancelling closes 2 hours before the class.
 - Hold up to 5 upcoming bookings.
 - Show a short-lived QR code to check in at the door.
 
 **Trainer**
-
 - See their own classes and the names of the members booked into them.
 - Check members in by pasting their code.
 - Search any member, and freeze or unfreeze any membership (coaches handle this at the desk).
 
 **Admin**
-
 - Everything on the trainer desk, including coaching their own classes.
 - See all members with email and plan.
 - Add, renew, freeze and unfreeze plans.
@@ -56,11 +54,9 @@ The code is signed with HMAC and expires after 60 seconds, so it cannot be forge
 Each code works once: Redis rejects repeats quickly, and a unique constraint in Postgres is the real guarantee.
 
 **5. Redis rate limits with a plan for when Redis is down** ([lib/redis/rate-limit.ts](lib/redis/rate-limit.ts))
-Login, sign-up, booking, checkout and the gate are rate limited. Each fails in the way that suits it:
-
-- Login, sign-up and booking count in process memory instead, so they are never unlimited.
-- Checkout counts recent payment rows in Postgres.
-- The gate allows the scan, because blocking it would lock members out. Postgres still blocks replays.
+Login, sign-up, booking, checkout and the gate are rate limited, and each fails in the way that suits it.
+Login, sign-up and booking count in process memory instead, and checkout counts recent payment rows in Postgres.
+The gate allows the scan, because blocking it would lock members out. Postgres still blocks replays.
 
 **6. A payment counts only when the Stripe webhook says so** ([app/api/stripe/webhook/route.ts](app/api/stripe/webhook/route.ts), [lib/payments/webhook.ts](lib/payments/webhook.ts))
 Returning from Checkout proves nothing, so the app waits for a signed event from Stripe.
@@ -70,8 +66,7 @@ The event ID is saved in the same transaction as the change, so a redelivered ev
 
 | Technology | Used for |
 |---|---|
-| Next.js 16 (App Router), React 19, TypeScript (strict) | Pages, server actions and route handlers |
-| Tailwind CSS 4 | Styling |
+| Next.js 16 (App Router), React 19, TypeScript (strict), Tailwind CSS 4 | Pages, styling, server actions and route handlers |
 | PostgreSQL 17 with Drizzle ORM | Data, constraints and migrations |
 | Redis 7 | Rate limits, repeated check-in codes and a membership cache |
 | Zod | Validating input and environment variables |
@@ -79,15 +74,11 @@ The event ID is saved in the same transaction as the change, so a redelivered ev
 | Vitest | Tests against a real Postgres and Redis |
 | Docker Compose | Postgres and Redis for local development (the app itself runs outside Docker) |
 | GitHub Actions | CI and promotion to `main` |
-| Vercel | Hosting, deployments and the daily cron job |
-| Neon and Upstash | Hosted Postgres and Redis |
-
-Built with pnpm 12 on Node 24.
+| Vercel, Neon and Upstash | Hosting, hosted Postgres and Redis, and the daily cron job |
 
 ## Run it locally
 
 You need Node 24, pnpm 12, Docker and a Stripe test-mode account.
-
 Copy `.env.example` to `.env` and fill in these variables:
 
 - Database: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, `TEST_DATABASE_URL`
@@ -100,8 +91,7 @@ Optional settings are explained in [.env.example](.env.example). Then:
 ```bash
 pnpm install
 docker compose up -d
-pnpm db:migrate
-pnpm db:seed
+pnpm db:migrate && pnpm db:seed
 pnpm dev
 ```
 
@@ -110,28 +100,18 @@ For payments to activate a plan locally, Stripe events must reach `/api/stripe/w
 
 ## Tests, CI and CD
 
-```bash
-pnpm verify   # lint, typecheck, test
-```
-
-See [the handoff](docs/handoff.md) for the latest local test results.
-
-The tests run against a real Postgres and Redis. They cover:
-
-- Forbidden roles and access to other users' data
+`pnpm verify` runs lint, typecheck and tests. The last recorded run in [docs/handoff.md](docs/handoff.md)
+passed all three, with **279 tests in 29 files**. The tests use a real Postgres and Redis and cover:
+- Forbidden roles, access to other users' data, invalid input and unsafe configuration
 - Racing for the last seat, repeated requests and repeated check-ins
-- Membership and payment state changes, including the Stripe webhook
-- Rate limits, also with Redis down
-- Invalid input and unsafe configuration
+- Membership and payment state changes (including the Stripe webhook), and rate limits, also with Redis down
 
 **Continuous integration:** [CI](.github/workflows/ci.yml) starts Postgres 17 and Redis 7 containers and runs `pnpm verify`
 on pull requests into `develop` and `main`, and on pushes to `develop`.
 
-**Continuous delivery:**
-
-1. Work reaches `develop` through a pull request.
-2. When CI passes on `develop`, a [second workflow](.github/workflows/promote.yml) opens a pull request to `main` and enables auto-merge.
-3. Vercel builds and deploys `main` only ([vercel.json](vercel.json)).
+**Continuous delivery:** work reaches `develop` through a pull request. When CI passes there, a
+[second workflow](.github/workflows/promote.yml) opens a pull request to `main` and enables auto-merge.
+Vercel builds and deploys `main` only ([vercel.json](vercel.json)).
 
 ## Known limits
 
