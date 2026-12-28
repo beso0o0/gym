@@ -52,7 +52,7 @@ export function MembersSection({
         <h2 id="members-heading" className="font-display text-lg font-bold text-volt-text">
           Members <span className="text-sm font-medium text-volt-muted">({members.total})</span>
         </h2>
-        <form method="get" action="/staff#members" role="search" className="flex w-full gap-2 sm:w-auto">
+        <form method="get" action="/staff#members" role="search" className="flex w-full flex-wrap gap-2 sm:w-auto">
           <label htmlFor="member-search" className="sr-only">
             Search members by name or email
           </label>
@@ -63,7 +63,7 @@ export function MembersSection({
             maxLength={100}
             defaultValue={query.q ?? ""}
             placeholder="Search name or email"
-            className="min-h-11 min-w-0 flex-1 rounded-xl sm:w-56 sm:flex-none border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/80 focus:border-volt-lime focus:outline-none"
+            className="min-h-11 min-w-0 flex-1 basis-48 rounded-xl sm:w-56 sm:flex-none border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/80 focus:border-volt-lime focus:outline-none"
           />
           <button
             type="submit"
@@ -103,8 +103,8 @@ export function MembersSection({
               ? members.rows.map((row) => (
                   <tr key={row.userId} className={rowClass}>
                     <td className={td}>
-                      <p className="font-medium text-volt-text">{row.name}</p>
-                      <p className="text-xs text-volt-muted">{row.email}</p>
+                      <p className="font-medium text-volt-text wrap-anywhere">{row.name}</p>
+                      <p className="text-xs text-volt-muted wrap-anywhere">{row.email}</p>
                     </td>
                     <td className={td}>
                       <StatusBadge label={row.state} tone={STATE_TONE[row.state]} />
@@ -128,7 +128,7 @@ export function MembersSection({
                 ))
               : members.rows.map((row) => (
                   <tr key={row.userId} className={rowClass}>
-                    <td className={`${td} font-medium text-volt-text`}>{row.name}</td>
+                    <td className={`${td} font-medium text-volt-text wrap-anywhere`}>{row.name}</td>
                     <td className={td}>
                       <StatusBadge label={row.state} tone={STATE_TONE[row.state]} />
                     </td>
