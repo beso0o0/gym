@@ -1,9 +1,9 @@
 name: Promote
 
-# After CI passes on a push to develop, open (or reuse) a PR develop -> main and enable auto-merge.
+# After CI passes on a push to develop, open (or reuse) a PR develop -> main and merge it.
 # The PR is created with a GitHub App token, not GITHUB_TOKEN: PRs opened by GITHUB_TOKEN get
 # pull_request runs held for manual approval, which would stall the required check.
-# Nothing here pushes to main; main only changes when the PR auto-merges after its checks pass.
+# Nothing here pushes to main; main only changes by merging that PR, at the commit CI passed on.
 
 on:
   workflow_run:
@@ -39,7 +39,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Open PR and enable auto-merge
+      - name: Open and merge the PR
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
@@ -66,5 +66,18 @@ jobs:
             echo "PR #$pr is already open."
           fi
 
-          # Merges once the required checks pass on the PR head (merge commit, not squash).
-          gh pr merge "$pr" --repo "$REPO" --auto --merge
+          head=$(gh api "repos/$REPO/pulls/$pr" --jq '.head.sha')
+          if [ "$head" != "$CI_SHA" ]; then
+            echo "develop moved past $CI_SHA; the CI run for the newer commit will promote it."
+            exit 0
+          fi
+
+          # Merge commit, not squash. --match-head-commit: never merge a commit CI has not passed.
+          # GitHub refuses to enable auto-merge on a PR that is already mergeable ("clean status"),
+          # which happens when it works out that state only after gh has asked. Then merge directly;
+          # branch protection still applies to that call.
+          if ! gh pr merge "$pr" --repo "$REPO" --auto --merge --match-head-commit "$CI_SHA"; then
+            echo "Auto-merge was refused; merging PR #$pr directly."
+            sleep 10
+            gh pr merge "$pr" --repo "$REPO" --merge --match-head-commit "$CI_SHA"
+          fi
