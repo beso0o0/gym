@@ -44,12 +44,14 @@ export function MemberRowActions({
   state,
   endsAt,
   memberName,
+  freezeLocked,
 }: {
   userId: string;
   membershipId: string | null;
   state: MemberState;
   endsAt: string | null;
   memberName: string;
+  freezeLocked: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -77,8 +79,8 @@ export function MemberRowActions({
     "inline-flex min-h-9 items-center justify-center rounded-full border border-volt-border px-3 text-xs font-semibold text-volt-text transition-colors hover:border-volt-lime disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
-    <div className="flex flex-col items-end gap-1.5">
-      <div className="flex flex-wrap items-center justify-end gap-2">
+    <div className="flex flex-col items-start gap-1.5 md:items-end">
+      <div className="flex flex-wrap items-center gap-2 md:justify-end">
         {canAddPlan && (
           <>
             <label className="sr-only" htmlFor={`start-${userId}`}>
@@ -102,7 +104,10 @@ export function MemberRowActions({
             </button>
           </>
         )}
-        {id && state === "active" && (
+        {id && state === "active" && freezeLocked && (
+          <span className="text-xs text-volt-muted">Shared demo account: freeze is off</span>
+        )}
+        {id && state === "active" && !freezeLocked && (
           <button
             type="button"
             disabled={pending}

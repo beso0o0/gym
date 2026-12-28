@@ -4,7 +4,7 @@ A web app for one gym to manage memberships, class bookings and door check-in, w
 
 **Live:** https://gym-nine-phi-61.vercel.app
 
-**Try it** with either shared demo account. The same details are on the sign-in page.
+**Try it** with either shared demo account.
 
 | Account | Email | Password |
 |---|---|---|

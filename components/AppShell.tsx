@@ -154,42 +154,42 @@ export function AppShell({
       >
         Skip to content
       </a>
-      {/* Mobile top bar */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-volt-border bg-volt-bg/95 px-4 py-3 backdrop-blur lg:hidden">
-        <Link href={home} className="flex items-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-volt-lime text-volt-ink">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12" />
-            </svg>
-          </span>
-          <span className="font-display text-base font-bold tracking-tight text-volt-text">{BRAND_NAME.toUpperCase()}</span>
-        </Link>
-        <button
-          type="button"
-          onClick={() => setMobileOpen((prev) => !prev)}
-          aria-expanded={mobileOpen}
-          aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-volt-border bg-volt-surface text-volt-text"
-        >
-          {mobileOpen ? (
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
-              <path strokeLinecap="round" d="M6 6l12 12M18 6 6 18" />
-            </svg>
-          ) : (
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
-              <path strokeLinecap="round" d="M4 7h16M4 12h16M4 17h16" />
-            </svg>
-          )}
-        </button>
-      </header>
-
-      {/* Mobile slide-down nav */}
-      {mobileOpen && (
-        <div className="border-b border-volt-border bg-volt-bg px-4 py-4 lg:hidden">
-          {navLinks}
-          <div className="mt-4 border-t border-volt-border pt-4">{userFooter}</div>
+      {/* Mobile top bar. The menu lives inside the sticky header, so it opens in view at any scroll position. */}
+      <header className="sticky top-0 z-30 border-b border-volt-border bg-volt-bg/95 backdrop-blur lg:hidden">
+        <div className="flex items-center justify-between px-4 py-3">
+          <Link href={home} className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-volt-lime text-volt-ink">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="h-4 w-4">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 7v10M18 7v10M3 9v6M21 9v6M6 12h12" />
+              </svg>
+            </span>
+            <span className="font-display text-base font-bold tracking-tight text-volt-text">{BRAND_NAME.toUpperCase()}</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            aria-expanded={mobileOpen}
+            aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-volt-border bg-volt-surface text-volt-text"
+          >
+            {mobileOpen ? (
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
+                <path strokeLinecap="round" d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            ) : (
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-5 w-5">
+                <path strokeLinecap="round" d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            )}
+          </button>
         </div>
-      )}
+        {mobileOpen && (
+          <div className="absolute inset-x-0 top-full max-h-[calc(100dvh-100%)] overflow-y-auto border-b border-volt-border bg-volt-bg px-4 py-4">
+            {navLinks}
+            <div className="mt-4 border-t border-volt-border pt-4">{userFooter}</div>
+          </div>
+        )}
+      </header>
 
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col justify-between border-r border-volt-border bg-volt-bg px-4 py-6 lg:sticky lg:top-0 lg:flex lg:h-screen">
