@@ -1,19 +1,23 @@
 # Handoff
 
 ## Branch
-claude/friendly-hopper-ph5cmz (with develop @ 9185c8d merged in). No migration.
+`feat/public-demo` from `claude/friendly-hopper-ph5cmz`, including its two commits ahead of develop. No migration.
 
 ## Done
-- README written and merged into develop (PR #24).
-- **Demo login** (this branch): the login page shows a demo member account when `DEMO_LOGIN_EMAIL` and `DEMO_LOGIN_PASSWORD` are both set; nothing is shown otherwise. No password is in the repo.
-- **Seed:** a remote seed now needs `SEED_OWNER_PASSWORD` (16+ characters, different from `SEED_PASSWORD`). Every remote run sets the owner's and the two demo members' passwords, and deletes the owner's sessions. Local seed unchanged.
+- **Owner decision** — Mona (`SEED_USER_IDS.owner`) is a public demo ADMIN with full ADMIN powers. She sees all members, including new sign-ups, and can manage their plans. Only Mona is barred from freezing Nour’s plan, including a replacement plan.
+- Mona’s member queries mask non-seeded emails in SQL and search names plus seeded emails only. Other admins still see full emails. Registration warns visitors about public names and asks for made-up credentials.
+- The sign-in page shows Member (Nour) and Admin (Mona) independently. Each optional email/password pair must be set together. The README points visitors there.
+- Local seed and daily refresh share six fixed sample members with disabled logins. Three active, one frozen, one expired, one without a plan. The refresh skips collisions with existing registrations.
+- `GET /api/cron/refresh-demo` authenticates with `CRON_SECRET` at 01:00 UTC. It adds missing classes, restores sample plans, resets Nour’s 30-day plan and two upcoming bookings, and syncs configured demo passwords. Mona and Nour may share a password.
+- Missing seed identities or a configured email mismatch abort the transaction (409). No real account is reset.
+- Remote seed still requires a separate `SEED_OWNER_PASSWORD` and signs Mona out. Run the refresh after re-seeding. Vercel builds only main.
 
 ## Pending
-- Owner, **in this order**: (1) run the remote seed from this branch with a new owner password (variables are listed in `.env.example`), (2) set `DEMO_LOGIN_EMAIL` and `DEMO_LOGIN_PASSWORD` in Vercel Production, (3) merge the PR and get it to `main`.
+- Confirm Mona and Nour exist. Configure `CRON_SECRET`, `DEMO_LOGIN_EMAIL` and `DEMO_LOGIN_PASSWORD` for Nour, and `DEMO_ADMIN_EMAIL` and `DEMO_ADMIN_PASSWORD` for Mona in Vercel. Use credentials intended for public display only.
+- After deployment, run the cron once and check both logins. The login page displays configured credentials even if a refresh fails. Visitors share each account’s rate limits and activity.
 - PR #25 (develop -> main) is open: the promote workflow failed to enable auto-merge ("Pull request is in unstable status").
-- Seed classes are all dated within 5 days of the run, so the live schedule empties. Owner plans to change this.
 - The deploy runbook was removed from the repo (PR #21).
-- Security audit lows (this branch): nothing checks that `DEMO_LOGIN_EMAIL` is a MEMBER account; visitors share the demo account and can change its bookings.
+- No alert when the cron fails: check the Vercel logs for `[cron]`.
 - `GATE_TRUSTED_PROXY_HOPS` is described as a gate setting; login and sign-up limits depend on it too.
 - Earlier review findings still open: no class-management UI and re-seed keeps strangers' bookings, admin renewal date, freezing a future plan, flagged payments cannot be resolved, DB timeouts, lost cache invalidation on a cold Redis client, error pages, bookings kept on freeze, future plans shown as active.
 - `idempotency_keys`, `stripe_events` and expired sessions are never cleaned up.
@@ -22,23 +26,23 @@ claude/friendly-hopper-ph5cmz (with develop @ 9185c8d merged in). No migration.
 ## Known issues
 - A fresh migration fails on Postgres 16 ("unsafe use of new value of enum type"); CI and production use 17.
 - First Redis call on a cold function instance misses while TLS connects; that request takes the fallback.
-- The seed gives Nour 4 upcoming bookings, so demo visitors can book only one more class before the cap of 5.
+- The seed gives Nour 4 upcoming bookings; the next refresh brings that down to 2.
 - Vercel Hobby is personal/non-commercial only.
 - Approved exceptions (owner decision) to "TRAINER: assigned members only": a TRAINER can freeze/unfreeze and search ANY member, and scan any member at the gate.
 
 ## Quality gates
-- pnpm lint: pass
-- pnpm typecheck: pass
-- pnpm test: pass (28 files / 261 tests; local Postgres 16 with migrations applied one by one, Redis; CI is authoritative)
-- pnpm build: pass (local)
+- pnpm lint and pnpm typecheck passed.
+- pnpm test passed (29 files, 279 tests, local PostgreSQL 17 and Redis 7).
+- Local seed ran twice. Confirmed six sample rows with the expected plan states.
+- pnpm build passed locally (16/16 pages).
 
 ## Manual test checklist
-- [ ] Vercel without the two `DEMO_LOGIN_*` variables: `/login` shows no demo box. With both: it shows them; `/register` never does.
-- [ ] Sign in with the shown account -> member dashboard. `/staff` shows no staff data (ADMIN and TRAINER only).
-- [ ] The demo password does NOT sign in as the owner. The new owner password does, and `/staff` loads.
-- [ ] As the demo member, request another member's booking by ID -> not found.
-- [ ] Remote seed without `SEED_OWNER_PASSWORD`, or equal to `SEED_PASSWORD` -> refused, nothing written.
-- [ ] Only one of the two `DEMO_LOGIN_*` variables set -> the build fails, naming the variable.
+- [ ] Check each demo pair separately and together on /login. An incomplete pair should fail validation.
+- [ ] Register with made-up data. Confirm the notice appears above the form and role injection fails.
+- [ ] As Mona, find the signup by name only, confirm masking and freeze its plan. Freezing Nour should fail.
+- [ ] Another ADMIN can search full emails. A TRAINER can use the freeze desk but cannot list admin data.
+- [ ] As Nour, book a class. Request another member’s booking by ID and expect not found. Admin actions should be forbidden.
+- [ ] Call the cron without a valid secret and expect 401. After an authorized run, check sample states and unchanged real plans.
 
 ## Next step
-Owner: the three ordered steps under Pending.
+Configure both public demo pairs in Vercel before deploying.

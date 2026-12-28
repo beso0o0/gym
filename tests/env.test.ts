@@ -36,6 +36,10 @@ function errorOf(fn: () => unknown): string {
 
 describe("server env validation", () => {
   it("takes the demo login as a pair: both set, or neither", () => {
+    const admin = { DEMO_ADMIN_EMAIL: "admin@example.test", DEMO_ADMIN_PASSWORD: crypto.randomUUID() };
+    expect(parseServerEnv({ ...LOCAL, ...admin }).DEMO_ADMIN_EMAIL).toBe(admin.DEMO_ADMIN_EMAIL);
+    expect(() => parseServerEnv({ ...LOCAL, DEMO_ADMIN_EMAIL: admin.DEMO_ADMIN_EMAIL })).toThrow(/DEMO_ADMIN_PASSWORD/);
+    expect(() => parseServerEnv({ ...LOCAL, DEMO_ADMIN_PASSWORD: admin.DEMO_ADMIN_PASSWORD })).toThrow(/DEMO_ADMIN_EMAIL/);
     const demo = { DEMO_LOGIN_EMAIL: "member@example.test", DEMO_LOGIN_PASSWORD: "public-demo-password" };
     expect(parseServerEnv({ ...LOCAL, ...demo }).DEMO_LOGIN_EMAIL).toBe(demo.DEMO_LOGIN_EMAIL);
     expect(parseServerEnv({ ...LOCAL, DEMO_LOGIN_EMAIL: "", DEMO_LOGIN_PASSWORD: "" }).DEMO_LOGIN_EMAIL).toBeUndefined();

@@ -8,8 +8,14 @@ async function LoginGate() {
   const user = await getCurrentUser();
   if (user) redirect("/dashboard");
   // Reading the session cookie above makes this render per request, so these are runtime values.
-  const { DEMO_LOGIN_EMAIL: email, DEMO_LOGIN_PASSWORD: password } = env;
-  return <AuthForm mode="login" demo={email && password ? { email, password } : undefined} />;
+  const demos = [];
+  if (env.DEMO_LOGIN_EMAIL && env.DEMO_LOGIN_PASSWORD) {
+    demos.push({ label: "Member", email: env.DEMO_LOGIN_EMAIL, password: env.DEMO_LOGIN_PASSWORD });
+  }
+  if (env.DEMO_ADMIN_EMAIL && env.DEMO_ADMIN_PASSWORD) {
+    demos.push({ label: "Admin", email: env.DEMO_ADMIN_EMAIL, password: env.DEMO_ADMIN_PASSWORD });
+  }
+  return <AuthForm mode="login" demos={demos} />;
 }
 
 export default function LoginPage() {
