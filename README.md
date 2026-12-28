@@ -4,12 +4,11 @@ A web app for one gym to manage memberships, class bookings and door check-in, w
 
 **Live:** https://gym-nine-phi-61.vercel.app
 
-**Try it** in one of two ways:
+**Try it** with either shared demo account. Both sets of credentials are on the sign-in page.
 
-- **Demo member:** sign in with `nour@gym.local` / `VoltGymDemo2026!`. The account has an active plan and room for 3 more bookings.
-  It is shared by all visitors and reset every day.
-- **Your own account:** sign up, open the membership page, choose to get a membership and pay through Stripe Checkout.
-  Stripe runs in test mode, so use a Stripe test card. No real money is charged.
+- **Member** (Nour) starts each day with an active plan and room for three more bookings.
+- **Admin** (Mona) can explore the staff portal and manage members, including new sign-ups.
+  Visitors can see names, so use a made-up name, email and password if you register.
 
 ## What each role can do
 
@@ -99,7 +98,7 @@ For payments to activate a plan locally, Stripe events must reach `/api/stripe/w
 pnpm verify   # lint, typecheck, test
 ```
 
-The last recorded run in [docs/handoff.md](docs/handoff.md) passed lint, typecheck and 276 tests in 29 files.
+See [the handoff](docs/handoff.md) for the latest local test results.
 
 The tests run against a real Postgres and Redis. They cover:
 

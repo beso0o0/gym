@@ -3,6 +3,8 @@ import { and, asc, count, eq, gt, inArray, ne } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { bookings, gymClasses, memberships, ROLE, users } from "@/db/schema";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
+import { env } from "@/lib/env";
+import { resetSampleMembers, SAMPLE_MEMBERS } from "@/lib/demo/samples";
 import { demoClassesFor } from "@/lib/demo/schedule";
 import { SEED_MEMBERSHIP_NOUR_ID, SEED_USER_IDS } from "@/lib/demo/seed-ids";
 import { getRedis } from "@/lib/redis/client";
@@ -24,7 +26,7 @@ const DEMO_BOOKING_LEAD_MS = 26 * 60 * 60 * 1000;
 export type DemoRefreshRefusal =
   | "SEED_ACCOUNTS_MISSING"
   | "DEMO_LOGIN_NOT_SEEDED_MEMBER"
-  | "DEMO_PASSWORD_MATCHES_OWNER";
+  | "DEMO_ADMIN_NOT_SEEDED_OWNER";
 
 /** The refresh stopped before its first write. The code never contains an email or a password. */
 export class DemoRefreshRefused extends Error {
@@ -40,9 +42,8 @@ export type DemoRefreshResult = { classesAdded: number; bookings: number; passwo
  * Brings the public demo back to a known state. System job with no viewer: the caller must have
  * authenticated the scheduler. Safe to run at any time, repeatedly or in parallel.
  *
- * Writes only: missing template classes (never an existing one), and rows of the seeded member Nour
- * (password hash, plans, bookings of classes that have not started). All in one transaction, after
- * every check, so a refusal writes nothing.
+ * Only changes seeded accounts and adds missing classes. Both login identities are checked
+ * before any writes. The owner row serializes concurrent refreshes.
  *
  * Lock order: owner and Nour's user rows -> Nour's booking lock -> Nour's membership lock -> class
  * row -> booking rows. The user row locks do not block foreign-key checks, so a booking in progress
@@ -57,11 +58,8 @@ export async function refreshDemo(
   getRedis();
 
   const result = await db.transaction(async (tx): Promise<DemoRefreshResult> => {
-    const newPasswordHash = await checkAccounts(tx, demoLogin);
-
-    if (newPasswordHash) {
-      await tx.update(users).set({ passwordHash: newPasswordHash }).where(eq(users.id, SEED_USER_IDS.memberNour));
-    }
+    const passwordUpdated = await syncPasswords(tx, demoLogin);
+    await resetSampleMembers(tx, now);
     const template = demoClassesFor(REFRESH_DAYS, now);
     const added = await tx
       .insert(gymClasses)
@@ -76,36 +74,44 @@ export async function refreshDemo(
       template.map((c) => c.id),
       now,
     );
-    return { classesAdded: added.length, bookings: booked, passwordUpdated: newPasswordHash !== null };
+    return { classesAdded: added.length, bookings: booked, passwordUpdated };
   });
 
-  await invalidateMembershipCache(SEED_USER_IDS.memberNour); // after commit
+  // Invalidate only after the transaction commits.
+  await Promise.all([SEED_USER_IDS.memberNour, ...SAMPLE_MEMBERS.map((m) => m.id)].map(invalidateMembershipCache));
   return result;
 }
 
-/** Every reason to refuse, before any write. Returns Nour's new password hash, or null to keep the current one. */
-async function checkAccounts(tx: Tx, demoLogin: { email: string; password: string } | undefined): Promise<string | null> {
+async function syncPasswords(tx: Tx, demoLogin: { email: string; password: string } | undefined): Promise<boolean> {
   // Locked, so neither password can change between these checks and the commit.
   const [owner] = await tx
-    .select({ passwordHash: users.passwordHash })
+    .select({ email: users.email, passwordHash: users.passwordHash })
     .from(users)
     .where(and(eq(users.id, SEED_USER_IDS.owner), eq(users.role, ROLE.ADMIN)))
-    .for("share");
+    .for("no key update");
   const [nour] = await tx
     .select({ email: users.email, passwordHash: users.passwordHash })
     .from(users)
     .where(and(eq(users.id, SEED_USER_IDS.memberNour), eq(users.role, ROLE.MEMBER)))
     .for("no key update");
   if (!owner || !nour) throw new DemoRefreshRefused("SEED_ACCOUNTS_MISSING");
-  if (!demoLogin) return null;
-
-  // users.email is stored lowercased; the login form lowercases what the visitor types.
-  if (demoLogin.email.toLowerCase() !== nour.email) throw new DemoRefreshRefused("DEMO_LOGIN_NOT_SEEDED_MEMBER");
-  if (await verifyPassword(owner.passwordHash, demoLogin.password)) {
-    throw new DemoRefreshRefused("DEMO_PASSWORD_MATCHES_OWNER");
+  if (demoLogin && demoLogin.email.toLowerCase() !== nour.email) {
+    throw new DemoRefreshRefused("DEMO_LOGIN_NOT_SEEDED_MEMBER");
   }
-  const unchanged = await verifyPassword(nour.passwordHash, demoLogin.password);
-  return unchanged ? null : hashPassword(demoLogin.password);
+  if (env.DEMO_ADMIN_EMAIL && env.DEMO_ADMIN_EMAIL.toLowerCase() !== owner.email) {
+    throw new DemoRefreshRefused("DEMO_ADMIN_NOT_SEEDED_OWNER");
+  }
+
+  let changed = false;
+  for (const [id, account, password] of [
+    [SEED_USER_IDS.owner, owner, env.DEMO_ADMIN_PASSWORD],
+    [SEED_USER_IDS.memberNour, nour, demoLogin?.password],
+  ] as const) {
+    if (!password || await verifyPassword(account.passwordHash, password)) continue;
+    await tx.update(users).set({ passwordHash: await hashPassword(password) }).where(eq(users.id, id));
+    changed = true;
+  }
+  return changed;
 }
 
 /** Nour's seeded plan becomes active for the next PLAN_DAYS, whatever visitors or staff did to it. */
@@ -136,7 +142,7 @@ async function resetPlan(tx: Tx, now: Date): Promise<void> {
   await tx
     .insert(memberships)
     .values({ id: SEED_MEMBERSHIP_NOUR_ID, ...plan })
-    .onConflictDoUpdate({ target: memberships.id, set: plan });
+    .onConflictDoUpdate({ target: memberships.id, set: plan, setWhere: eq(memberships.userId, nour) });
 }
 
 /** Clears Nour's bookings of classes that have not started, then books the first DEMO_BOOKINGS open ones. */

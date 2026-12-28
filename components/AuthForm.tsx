@@ -9,10 +9,9 @@ import { formatActionError } from "@/lib/ui/booking-errors";
 
 type AuthMode = "login" | "register";
 
-type DemoLogin = { email: string; password: string };
+type DemoLogin = { label: string; email: string; password: string };
 
-/** `demo` is a public demo account chosen by the server (login page only). */
-export function AuthForm({ mode, demo }: { mode: AuthMode; demo?: DemoLogin }) {
+export function AuthForm({ mode, demos }: { mode: AuthMode; demos?: DemoLogin[] }) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -88,9 +87,9 @@ export function AuthForm({ mode, demo }: { mode: AuthMode; demo?: DemoLogin }) {
             : "Join to browse the class schedule and manage your bookings."}
         </p>
 
-        {demo && (
-          <section aria-label="Demo account" className="mt-5 rounded-xl border border-volt-border bg-volt-bg px-3.5 py-3">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-volt-muted">Demo member account</p>
+        {isLogin && demos?.map((demo) => (
+          <section key={demo.label} aria-label={`Demo ${demo.label} account`} className="mt-5 rounded-xl border border-volt-border bg-volt-bg px-3.5 py-3">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-volt-muted">Demo {demo.label} account</p>
             <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
               <dt className="text-volt-muted">Email</dt>
               <dd className="select-all break-all font-mono text-volt-text">{demo.email}</dd>
@@ -98,6 +97,11 @@ export function AuthForm({ mode, demo }: { mode: AuthMode; demo?: DemoLogin }) {
               <dd className="select-all break-all font-mono text-volt-text">{demo.password}</dd>
             </dl>
           </section>
+        ))}
+        {!isLogin && (
+          <p className="mt-5 text-sm text-volt-muted">
+            This is a public demo. Other visitors can see the name you enter. Use a made-up email and password.
+          </p>
         )}
 
         <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4" noValidate>

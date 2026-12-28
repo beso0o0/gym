@@ -1,10 +1,12 @@
 import "server-only";
-import { and, asc, desc, eq, ilike, isNotNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { db } from "@/db";
 import { memberships, payments, ROLE, users, type Membership, type Payment } from "@/db/schema";
 import { AuthError, canManageFreeze, hasRole, type SessionUser } from "@/lib/auth";
+import { SAMPLE_MEMBERS } from "@/lib/demo/samples";
+import { SEED_USER_IDS } from "@/lib/demo/seed-ids";
 
 export const ADMIN_MEMBERS_PAGE_SIZE = 25;
 
@@ -49,7 +51,7 @@ export function likeContains(term: string): string {
  * first, otherwise the latest by ends_at. One statement (LATERAL join), 25 per page.
  * Shared by the admin table and the freeze desk; callers check the role and pick the columns.
  */
-async function queryMembers(query: AdminMembersQuery): Promise<MembersPage<AdminMemberRow>> {
+async function queryMembers(viewer: SessionUser, query: AdminMembersQuery): Promise<MembersPage<AdminMemberRow>> {
   const page = query.page ?? 1;
   const frozenByUser = alias(users, "frozen_by_user");
 
@@ -70,17 +72,22 @@ async function queryMembers(query: AdminMembersQuery): Promise<MembersPage<Admin
     .limit(1)
     .as("current");
 
+  const publicAdmin = viewer.id === SEED_USER_IDS.owner;
+  const seeded = inArray(users.id, [...Object.values(SEED_USER_IDS), ...SAMPLE_MEMBERS.map((m) => m.id)]);
   const filters: SQL[] = [eq(users.role, ROLE.MEMBER)];
   if (query.q) {
     const pattern = likeContains(query.q);
-    filters.push(or(ilike(users.name, pattern), ilike(users.email, pattern))!);
+    filters.push(or(ilike(users.name, pattern), and(publicAdmin ? seeded : undefined, ilike(users.email, pattern)))!);
   }
 
   const rows = await db
     .select({
       userId: users.id,
       name: users.name,
-      email: users.email,
+      email: publicAdmin
+        ? sql<string>`case when ${seeded} then ${users.email}
+            else left(split_part(${users.email}, '@', 1), 2) || '***@' || split_part(${users.email}, '@', 2) end`
+        : users.email,
       membershipId: current.id,
       plan: current.plan,
       endsAt: current.endsAt,
@@ -123,7 +130,7 @@ export async function listAdminMembers(
   query: AdminMembersQuery,
 ): Promise<MembersPage<AdminMemberRow>> {
   assertAdmin(viewer);
-  return queryMembers(query);
+  return queryMembers(viewer, query);
 }
 
 /**
@@ -135,7 +142,7 @@ export async function listFreezeDeskMembers(
   query: AdminMembersQuery,
 ): Promise<MembersPage<FreezeDeskMemberRow>> {
   if (!canManageFreeze(viewer)) throw new AuthError("FORBIDDEN");
-  const result = await queryMembers(query);
+  const result = await queryMembers(viewer, query);
   return {
     ...result,
     rows: result.rows.map((r) => ({

@@ -47,14 +47,17 @@ const serverEnvSchema = z
     STRIPE_WEBHOOK_SECRET: z.string().regex(/^whsec_[A-Za-z0-9]+$/, "must be a Stripe webhook secret (whsec_...)"),
     /** The one-time Price charged for one membership renewal. A price ID, not a product ID. */
     STRIPE_PRICE_ID: z.string().regex(/^price_[A-Za-z0-9]+$/, "must be a Stripe price ID (price_...), not a product ID"),
-    /**
-     * Demo account shown on the login page. Public by design: anyone can read it, so it must be a
-     * MEMBER account whose password no staff account uses. Unset = nothing is shown.
-     */
+    /** Public credentials shown on the sign-in page, independently by role. */
+    DEMO_ADMIN_EMAIL: optional(z.email()),
+    DEMO_ADMIN_PASSWORD: optional(z.string().max(256)),
     DEMO_LOGIN_EMAIL: optional(z.email()),
     DEMO_LOGIN_PASSWORD: optional(z.string().max(256)),
     /** Vercel Cron sends it as a Bearer token to /api/cron/refresh-demo. Unset = that route refuses to run. */
     CRON_SECRET: optional(z.string().min(32, "must be at least 32 characters")),
+  })
+  .refine((e) => (e.DEMO_ADMIN_EMAIL === undefined) === (e.DEMO_ADMIN_PASSWORD === undefined), {
+    message: "set together with DEMO_ADMIN_EMAIL",
+    path: ["DEMO_ADMIN_PASSWORD"],
   })
   .refine((e) => (e.DEMO_LOGIN_EMAIL === undefined) === (e.DEMO_LOGIN_PASSWORD === undefined), {
     message: "set together with DEMO_LOGIN_EMAIL",

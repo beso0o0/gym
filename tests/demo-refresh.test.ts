@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, gt, ne } from "drizzle-orm";
+import { and, eq, gt, inArray, ne } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/cron/refresh-demo/route";
 import { db } from "@/db";
 import { bookings, gymClasses, memberships, users } from "@/db/schema";
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
+import { register } from "@/lib/actions/auth";
+import { listAdminMembers } from "@/lib/data/admin";
+import { SAMPLE_MEMBERS } from "@/lib/demo/samples";
 import { bookClass, MAX_UPCOMING_BOOKINGS } from "@/lib/data/bookings";
 import { SCHEDULE_HORIZON_DAYS } from "@/lib/data/classes";
 import { refreshDemo } from "@/lib/data/demo-refresh";
@@ -13,11 +16,11 @@ import { demoClassesFor } from "@/lib/demo/schedule";
 import { SEED_MEMBERSHIP_NOUR_ID, SEED_USER_IDS } from "@/lib/demo/seed-ids";
 import { env, parseServerEnv } from "@/lib/env";
 import { cairoDateKey, cairoWallTime, formatTime } from "@/lib/ui/dates";
-import { makeClass, makeMembership, makeUser } from "./helpers";
+import { anonymous, as, PASSWORD, makeClass, makeMembership, makeUser } from "./helpers";
 
 const DAY = 86_400_000;
 const SECRET = "test-only-cron-secret-".padEnd(40, "x");
-const OWNER_PASSWORD = "test-only-owner-password";
+const OWNER_PASSWORD = randomUUID();
 const OLD_PASSWORD = "test-only-old-demo-password";
 const DEMO = { email: "nour@gym.local", password: "test-only-new-demo-password" };
 const NOUR = SEED_USER_IDS.memberNour;
@@ -26,6 +29,8 @@ const nourViewer = { id: NOUR, email: DEMO.email, name: "Nour Adel", role: "MEMB
 const originalEnv = { ...env };
 
 beforeEach(async () => {
+  env.DEMO_ADMIN_EMAIL = undefined;
+  env.DEMO_ADMIN_PASSWORD = undefined;
   env.CRON_SECRET = SECRET;
   env.DEMO_LOGIN_EMAIL = undefined;
   env.DEMO_LOGIN_PASSWORD = undefined;
@@ -37,6 +42,8 @@ beforeEach(async () => {
 
 afterEach(() => {
   Object.assign(env, originalEnv, {
+    DEMO_ADMIN_EMAIL: originalEnv.DEMO_ADMIN_EMAIL,
+    DEMO_ADMIN_PASSWORD: originalEnv.DEMO_ADMIN_PASSWORD,
     CRON_SECRET: originalEnv.CRON_SECRET,
     DEMO_LOGIN_EMAIL: originalEnv.DEMO_LOGIN_EMAIL,
     DEMO_LOGIN_PASSWORD: originalEnv.DEMO_LOGIN_PASSWORD,
@@ -108,11 +115,12 @@ describe("GET /api/cron/refresh-demo: authentication", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true, classesAdded: expect.any(Number), bookings: 2, passwordUpdated: true });
 
-    env.DEMO_LOGIN_PASSWORD = OWNER_PASSWORD;
-    expect(await call(`Bearer ${SECRET}`)).toMatchObject({ status: 409, body: { ok: false, error: "DEMO_PASSWORD_MATCHES_OWNER" } });
+    env.DEMO_ADMIN_EMAIL = DEMO.email;
+    env.DEMO_ADMIN_PASSWORD = OWNER_PASSWORD;
+    expect(await call(`Bearer ${SECRET}`)).toMatchObject({ status: 409, body: { ok: false, error: "DEMO_ADMIN_NOT_SEEDED_OWNER" } });
 
     const output = JSON.stringify(logs.flatMap((spy) => spy.mock.calls));
-    expect(output).toContain("DEMO_PASSWORD_MATCHES_OWNER");
+    expect(output).toContain("DEMO_ADMIN_NOT_SEEDED_OWNER");
     for (const secret of [SECRET, DEMO.password, OWNER_PASSWORD, DEMO.email]) expect(output).not.toContain(secret);
   });
 });
@@ -205,8 +213,7 @@ describe("demo refresh: seeded member", () => {
     expect((await plan()).endsAt.getTime()).toBeGreaterThan(Date.now() + 29 * DAY);
     expect((await db.select().from(memberships).where(eq(memberships.id, bought.id)))[0].status).toBe("expired");
 
-    const owner = { id: SEED_USER_IDS.owner, email: "coach.mona@gym.local", name: "Mona Hassan", role: "ADMIN" as const };
-    await freezeMembership(owner, SEED_MEMBERSHIP_NOUR_ID);
+    await freezeMembership(await makeUser("ADMIN"), SEED_MEMBERSHIP_NOUR_ID);
     expect((await getGateMembershipState(NOUR)).state).toBe("frozen"); // now cached in Redis
     await refreshDemo(undefined);
     expect(await plan()).toMatchObject({ status: "active", frozenAt: null, frozenBy: null });
@@ -241,7 +248,7 @@ describe("demo refresh: seeded member", () => {
     ]);
     const others = async () => ({
       users: await db.select().from(users).where(ne(users.id, NOUR)).orderBy(users.id),
-      memberships: await db.select().from(memberships).where(ne(memberships.userId, NOUR)).orderBy(memberships.id),
+      memberships: await db.select().from(memberships).where(inArray(memberships.userId, [member.id, frozen.id])).orderBy(memberships.id),
       bookings: await db.select().from(bookings).where(ne(bookings.userId, NOUR)).orderBy(bookings.id),
       classes: await db.select().from(gymClasses).orderBy(gymClasses.id),
     });
@@ -262,10 +269,17 @@ describe("demo refresh: login", () => {
     expect(await passwordHashOf(NOUR)).toBe(hash);
   });
 
-  it("refuses the owner's password, writing nothing", async () => {
+  it("allows shared passwords and updates only the seeded admin with the matching email", async () => {
+    env.DEMO_ADMIN_EMAIL = (await makeUser("ADMIN")).email;
+    env.DEMO_ADMIN_PASSWORD = randomUUID();
     const before = await databaseState();
-    await expect(refreshDemo({ ...DEMO, password: OWNER_PASSWORD })).rejects.toMatchObject({ code: "DEMO_PASSWORD_MATCHES_OWNER" });
+    await expect(refreshDemo(DEMO)).rejects.toMatchObject({ code: "DEMO_ADMIN_NOT_SEEDED_OWNER" });
     expect(await databaseState()).toEqual(before);
+    env.DEMO_ADMIN_EMAIL = "Coach.Mona@gym.local";
+    await refreshDemo({ ...DEMO, password: OWNER_PASSWORD });
+    expect(await verifyPassword(await passwordHashOf(NOUR), OWNER_PASSWORD)).toBe(true);
+    expect(await verifyPassword(await passwordHashOf(SEED_USER_IDS.owner), env.DEMO_ADMIN_PASSWORD)).toBe(true);
+    expect((await refreshDemo(undefined)).passwordUpdated).toBe(false);
   });
 
   it("refuses any account but the seeded MEMBER, writing nothing", async () => {
@@ -281,5 +295,51 @@ describe("demo refresh: login", () => {
     const promoted = await databaseState();
     await expect(refreshDemo(DEMO)).rejects.toMatchObject({ code: "SEED_ACCOUNTS_MISSING" });
     expect(await databaseState()).toEqual(promoted);
+  });
+});
+
+describe("public demo admin", () => {
+  const mona = { id: SEED_USER_IDS.owner, email: "coach.mona@gym.local", name: "Mona", role: "ADMIN" as const };
+
+  it("lists new signups but limits email visibility and search to seeded members for Mona", async () => {
+    const email = "sara.private@gym.local";
+    await as(anonymous(), () => register({ name: "New visitor", email, password: PASSWORD }));
+    const { rows } = await listAdminMembers(mona, { q: "visitor" });
+    expect(rows).toMatchObject([{ name: "New visitor", email: "sa***@gym.local" }]);
+    expect((await listAdminMembers(mona, { q: email })).total).toBe(0);
+    expect((await listAdminMembers(mona, { q: "private" })).total).toBe(0);
+    expect((await listAdminMembers(mona, { q: DEMO.email })).rows[0].email).toBe(DEMO.email);
+    const admin = await makeUser("ADMIN");
+    expect((await listAdminMembers(admin, { q: email })).rows[0].email).toBe(email);
+
+    const plan = await makeMembership(rows[0].userId);
+    expect((await freezeMembership(mona, plan.id)).status).toBe("frozen");
+    const nourPlan = await makeMembership(NOUR);
+    await expect(freezeMembership(mona, nourPlan.id)).rejects.toMatchObject({ code: "INVALID_STATE" });
+    expect((await freezeMembership(admin, nourPlan.id)).status).toBe("frozen");
+  });
+
+  it("restores the six samples, their plan states and their public emails", async () => {
+    await refreshDemo(undefined);
+    const samples = async () => (await listAdminMembers(mona, { q: "sample" })).rows;
+    const initial = await samples();
+    expect(initial.map((row) => row.state).sort()).toEqual(["active", "active", "active", "expired", "frozen", "none"]);
+    for (const member of SAMPLE_MEMBERS) {
+      expect(initial).toContainEqual(expect.objectContaining({ userId: member.id, email: member.email }));
+      expect(await verifyPassword(await passwordHashOf(member.id), PASSWORD)).toBe(false);
+    }
+    await freezeMembership(mona, SAMPLE_MEMBERS[0].planId);
+    await db.delete(users).where(eq(users.id, SAMPLE_MEMBERS[5].id));
+    await refreshDemo(undefined);
+    expect((await samples()).map((r) => r.state)).toEqual(initial.map((r) => r.state));
+  });
+
+  it("never adopts a registration that already owns a sample email", async () => {
+    const real = await makeUser("MEMBER");
+    await db.update(users).set({ email: SAMPLE_MEMBERS[0].email }).where(eq(users.id, real.id));
+    const plan = await makeMembership(real.id);
+    await refreshDemo(undefined);
+    expect(await passwordHashOf(real.id)).toBe(real.passwordHash);
+    expect(await db.select().from(memberships).where(eq(memberships.userId, real.id))).toEqual([plan]);
   });
 });

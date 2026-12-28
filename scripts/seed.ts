@@ -5,6 +5,7 @@ import postgres from "postgres";
 import { z } from "zod";
 import * as schema from "../db/schema";
 import { hashPassword } from "../lib/auth/password";
+import { resetSampleMembers } from "../lib/demo/samples";
 import { SEED_MEMBERSHIP_NOUR_ID, SEED_USER_IDS } from "../lib/demo/seed-ids";
 import { env } from "../lib/env";
 import { cairoWallTime } from "../lib/ui/dates";
@@ -34,7 +35,7 @@ const seedEnvSchema = z.object({
  *   - It only ever touches rows with the fixed seed ids below (and bookings of the seeded members
  *     on the seeded classes). Anything else in the database is left alone.
  * Refuses NODE_ENV=production, the test database, and any non-local host without the opt-in.
- * Documented local-only password for every seeded account: DEV_SEED_PASSWORD (scripts/seed-guard.ts).
+ * Documented local-only password for the three login accounts: DEV_SEED_PASSWORD (scripts/seed-guard.ts).
  * A remote seed uses SEED_PASSWORD and SEED_OWNER_PASSWORD instead and never prints them.
  */
 
@@ -136,6 +137,8 @@ async function seed() {
           .where(inArray(schema.users.id, [SEED_IDS.memberNour, SEED_IDS.memberKarim]));
       }
 
+      if (target.mode === "local") await resetSampleMembers(tx, new Date(now));
+
       // Nour always has an active plan covering the next month; Karim intentionally has none.
       const membership = {
         userId: SEED_IDS.memberNour,
@@ -186,9 +189,9 @@ async function seed() {
       ]);
     });
 
-    console.log("Seeded dev data (reset to a known state): 3 users, Nour's plan, 8 classes, 4 bookings.");
+    console.log("Seeded dev data (reset to a known state): 3 login accounts, Nour's plan, 8 classes, 4 bookings.");
     console.log("Accounts: nour@gym.local (active plan), karim@gym.local (no plan), coach.mona@gym.local (owner: ADMIN + coach)");
-    if (target.mode === "local") console.log(`Local dev password for all of them: ${DEV_SEED_PASSWORD}`);
+    if (target.mode === "local") console.log("Sample members have no login. See scripts/seed-guard.ts for local credentials.");
     else {
       console.log("Passwords: SEED_PASSWORD (members) and SEED_OWNER_PASSWORD (owner), not printed.");
       console.log("All three accounts now use these passwords.");
