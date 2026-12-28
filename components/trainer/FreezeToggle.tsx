@@ -50,7 +50,7 @@ export function FreezeToggle({
   }
 
   return (
-    <div className="flex flex-col items-end gap-1.5">
+    <div className="flex flex-col items-start gap-1.5 md:items-end">
       <button
         type="button"
         disabled={pending}

@@ -24,7 +24,10 @@ function pageHref(query: AdminMembersQuery, page: number): string {
 }
 
 const th = "py-2.5 pr-4 font-semibold";
-const td = "py-3 pr-4";
+// Below md each row is a stacked card, so the actions are never off-screen to the right.
+const td = "block py-1 md:table-cell md:py-3 md:pr-4";
+const actionsTd = "block pt-2 md:table-cell md:py-3 md:text-right";
+const rowClass = "block py-4 align-top md:table-row md:py-0";
 
 /**
  * Members search, table and pagination for /staff. The server loaded either the admin table
@@ -44,12 +47,12 @@ export function MembersSection({
   const colSpan = members.mode === "admin" ? 5 : 4;
 
   return (
-    <section id="members" aria-labelledby="members-heading" className="min-w-0 rounded-2xl border border-volt-border bg-volt-surface p-5 sm:p-6">
+    <section id="members" aria-labelledby="members-heading" className="min-w-0 scroll-mt-24 rounded-2xl border border-volt-border bg-volt-surface p-5 sm:p-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <h2 id="members-heading" className="font-display text-lg font-bold text-volt-text">
           Members <span className="text-sm font-medium text-volt-muted">({members.total})</span>
         </h2>
-        <form method="get" action="/staff#members" role="search" className="flex gap-2">
+        <form method="get" action="/staff#members" role="search" className="flex w-full gap-2 sm:w-auto">
           <label htmlFor="member-search" className="sr-only">
             Search members by name or email
           </label>
@@ -60,7 +63,7 @@ export function MembersSection({
             maxLength={100}
             defaultValue={query.q ?? ""}
             placeholder="Search name or email"
-            className="min-h-11 w-56 rounded-xl border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/80 focus:border-volt-lime focus:outline-none"
+            className="min-h-11 min-w-0 flex-1 rounded-xl sm:w-56 sm:flex-none border border-volt-border bg-volt-bg px-3.5 text-sm text-volt-text placeholder:text-volt-muted/80 focus:border-volt-lime focus:outline-none"
           />
           <button
             type="submit"
@@ -78,8 +81,8 @@ export function MembersSection({
       )}
 
       <div className="mt-5 overflow-x-auto">
-        <table className="w-full min-w-[28rem] text-left text-sm">
-          <thead className="text-xs uppercase tracking-wider text-volt-muted">
+        <table className="block w-full text-left text-sm md:table">
+          <thead className="max-md:sr-only text-xs uppercase tracking-wider text-volt-muted">
             <tr className="border-b border-volt-border">
               <th scope="col" className={th}>Member</th>
               <th scope="col" className={th}>State</th>
@@ -88,7 +91,7 @@ export function MembersSection({
               <th scope="col" className="py-2.5 text-right font-semibold">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-volt-border">
+          <tbody className="block divide-y md:table-row-group divide-volt-border">
             {members.rows.length === 0 && (
               <tr>
                 <td colSpan={colSpan} className="py-6 text-center text-volt-muted">
@@ -98,7 +101,7 @@ export function MembersSection({
             )}
             {members.mode === "admin"
               ? members.rows.map((row) => (
-                  <tr key={row.userId} className="align-top">
+                  <tr key={row.userId} className={rowClass}>
                     <td className={td}>
                       <p className="font-medium text-volt-text">{row.name}</p>
                       <p className="text-xs text-volt-muted">{row.email}</p>
@@ -110,26 +113,27 @@ export function MembersSection({
                       )}
                     </td>
                     <td className={`${td} capitalize text-volt-text`}>{row.plan ?? "—"}</td>
-                    <td className={`${td} text-volt-text`}>{row.endsAt ? formatFullDate(row.endsAt) : "—"}</td>
-                    <td className="py-3 text-right">
+                    <td className={`${td} text-volt-text`}>{row.endsAt ? <><span className="text-volt-muted md:hidden">Ends </span>{formatFullDate(row.endsAt)}</> : "—"}</td>
+                    <td className={actionsTd}>
                       <MemberRowActions
                         userId={row.userId}
                         membershipId={row.membershipId}
                         state={row.state}
                         endsAt={row.endsAt?.toISOString() ?? null}
                         memberName={row.name}
+                        freezeLocked={row.freezeLocked}
                       />
                     </td>
                   </tr>
                 ))
               : members.rows.map((row) => (
-                  <tr key={row.userId} className="align-top">
+                  <tr key={row.userId} className={rowClass}>
                     <td className={`${td} font-medium text-volt-text`}>{row.name}</td>
                     <td className={td}>
                       <StatusBadge label={row.state} tone={STATE_TONE[row.state]} />
                     </td>
-                    <td className={`${td} text-volt-text`}>{row.endsAt ? formatFullDate(row.endsAt) : "—"}</td>
-                    <td className="py-3 text-right">
+                    <td className={`${td} text-volt-text`}>{row.endsAt ? <><span className="text-volt-muted md:hidden">Ends </span>{formatFullDate(row.endsAt)}</> : "—"}</td>
+                    <td className={actionsTd}>
                       <FreezeToggle membershipId={row.membershipId} state={row.state} memberName={row.name} />
                     </td>
                   </tr>
