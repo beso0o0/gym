@@ -6,7 +6,7 @@
 ## Done
 - **Owner decision** — Mona (`SEED_USER_IDS.owner`) is a public demo ADMIN with full ADMIN powers. She sees all members, including new sign-ups, and can manage their plans. Only Mona is barred from freezing Nour’s plan, including a replacement plan.
 - Mona’s member queries mask non-seeded emails in SQL and search names plus seeded emails only. Other admins still see full emails. Registration warns visitors about public names and asks for made-up credentials.
-- The sign-in page shows Member (Nour) and Admin (Mona) independently. Each optional email/password pair must be set together. The README points visitors there.
+- The sign-in page shows Member (Nour) and Admin (Mona) independently. Each optional email/password pair must be set together. The README lists both public demo logins too (owner decision, this is a showcase site).
 - Local seed and daily refresh share six fixed sample members with disabled logins. Three active, one frozen, one expired, one without a plan. The refresh skips collisions with existing registrations.
 - `GET /api/cron/refresh-demo` authenticates with `CRON_SECRET` at 01:00 UTC. It adds missing classes, restores sample plans, resets Nour’s 30-day plan and two upcoming bookings, and syncs configured demo passwords. Mona and Nour may share a password.
 - Missing seed identities or a configured email mismatch abort the transaction (409). No real account is reset.

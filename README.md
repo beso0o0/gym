@@ -4,7 +4,12 @@ A web app for one gym to manage memberships, class bookings and door check-in, w
 
 **Live:** https://gym-nine-phi-61.vercel.app
 
-**Try it** with either shared demo account. Both sets of credentials are on the sign-in page.
+**Try it** with either shared demo account. The same details are on the sign-in page.
+
+| Account | Email | Password |
+|---|---|---|
+| Member | `nour@gym.local` | `VoltGymDemo2026!` |
+| Admin | `coach.mona@gym.local` | `VoltGymAdmin2026!` |
 
 - **Member** (Nour) starts each day with an active plan and room for three more bookings.
 - **Admin** (Mona) can explore the staff portal and manage members, including new sign-ups.
