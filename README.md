@@ -4,8 +4,11 @@ A web app for one gym to manage memberships, class bookings and door check-in, w
 
 **Live:** https://gym-nine-phi-61.vercel.app
 
-**Try it:** sign up, open the membership page, choose to get a membership and pay through Stripe Checkout.
-Stripe runs in test mode, so use a Stripe test card. No real money is charged.
+**Try it** with either shared demo account. Both sets of credentials are on the sign-in page.
+
+- **Member** (Nour) starts each day with an active plan and room for three more bookings.
+- **Admin** (Mona) can explore the staff portal and manage members, including new sign-ups.
+  Visitors can see names, so use a made-up name, email and password if you register.
 
 ## What each role can do
 
@@ -95,7 +98,7 @@ For payments to activate a plan locally, Stripe events must reach `/api/stripe/w
 pnpm verify   # lint, typecheck, test
 ```
 
-The last recorded run in [docs/handoff.md](docs/handoff.md) passed lint, typecheck and 259 tests in 28 files.
+See [the handoff](docs/handoff.md) for the latest local test results.
 
 The tests run against a real Postgres and Redis. They cover:
 
@@ -110,6 +113,6 @@ When it passes on `develop`, a [second workflow](.github/workflows/promote.yml) 
 
 ## Known limits
 
-- There is no screen to create or edit classes. They come from the seed script, dated within 5 days of the run, so the live schedule can be empty.
+- There is no screen to create or edit classes. On the live demo, a [daily job](app/api/cron/refresh-demo/route.ts) refills the next 28 days from a fixed weekly template.
 - The gate screen has no camera scanner: staff paste the member's code.
 - Admins can see payments that were not applied, but cannot resolve them in the app.

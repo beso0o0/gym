@@ -1,10 +1,12 @@
 import "../lib/load-dotenv"; // must stay first: populates process.env before lib/env parses it
-import { and, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { z } from "zod";
 import * as schema from "../db/schema";
 import { hashPassword } from "../lib/auth/password";
+import { resetSampleMembers } from "../lib/demo/samples";
+import { SEED_MEMBERSHIP_NOUR_ID, SEED_USER_IDS } from "../lib/demo/seed-ids";
 import { env } from "../lib/env";
 import { cairoWallTime } from "../lib/ui/dates";
 import { assertSeedTarget, DEV_SEED_PASSWORD } from "./seed-guard";
@@ -16,30 +18,30 @@ import { assertSeedTarget, DEV_SEED_PASSWORD } from "./seed-guard";
 const seedEnvSchema = z.object({
   SEED_REMOTE_HOST: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(1).max(255).optional()),
   SEED_PASSWORD: z.preprocess((v) => (v === "" ? undefined : v), z.string().max(256).optional()),
+  SEED_OWNER_PASSWORD: z.preprocess((v) => (v === "" ? undefined : v), z.string().max(256).optional()),
   TEST_DATABASE_URL: z.preprocess((v) => (v === "" ? undefined : v), z.string().optional()),
 });
 
 /**
  * Seed. Safe to run any number of times: it brings the demo data back to a known state.
- * Local by default. A hosted demo database only with the explicit opt-in (see scripts/seed-guard.ts
- * and docs/DEPLOY.md): SEED_REMOTE_HOST = the exact DATABASE_URL host, plus SEED_PASSWORD.
- *   - Users: created once (never overwritten), except Mona's role, which is always set to ADMIN:
- *     she is the gym owner and also coaches (one staff portal at /staff).
+ * Local by default. A hosted demo database only with the explicit opt-in (see scripts/seed-guard.ts):
+ * SEED_REMOTE_HOST = the exact DATABASE_URL host, plus SEED_PASSWORD (members)
+ * and SEED_OWNER_PASSWORD (the owner).
+ *   - Users: created once. A local seed never overwrites them, except the owner's (Mona) role, which
+ *     is always set to ADMIN (gym owner who also coaches, one staff portal at /staff). A remote seed
+ *     also sets all three passwords again, and signs the owner out everywhere.
  *   - Nour's membership, the 8 classes and the 4 bookings: reset on every run, so the schedule is
  *     always in the future and cancelled/extra bookings from click-through testing are cleared.
  *   - It only ever touches rows with the fixed seed ids below (and bookings of the seeded members
  *     on the seeded classes). Anything else in the database is left alone.
  * Refuses NODE_ENV=production, the test database, and any non-local host without the opt-in.
- * Documented local-only password for every seeded account: DEV_SEED_PASSWORD (scripts/seed-guard.ts).
- * A remote seed uses SEED_PASSWORD instead and never prints it.
+ * Documented local-only password for the three login accounts: DEV_SEED_PASSWORD (scripts/seed-guard.ts).
+ * A remote seed uses SEED_PASSWORD and SEED_OWNER_PASSWORD instead and never prints them.
  */
 
-// ...0001 was the old admin@gym.local demo account; it is no longer seeded (an existing row is left alone).
 const SEED_IDS = {
-  owner: "10000000-0000-4000-8000-000000000002", // Mona: owner (ADMIN) and coach
-  memberNour: "10000000-0000-4000-8000-000000000003",
-  memberKarim: "10000000-0000-4000-8000-000000000004",
-  membershipNour: "20000000-0000-4000-8000-000000000001",
+  ...SEED_USER_IDS,
+  membershipNour: SEED_MEMBERSHIP_NOUR_ID,
   classes: [
     "30000000-0000-4000-8000-000000000001",
     "30000000-0000-4000-8000-000000000002",
@@ -67,6 +69,7 @@ async function seed() {
     testDatabaseUrl: seedEnv.data.TEST_DATABASE_URL, // only compared against, never connected to
     remoteHost: seedEnv.data.SEED_REMOTE_HOST,
     password: seedEnv.data.SEED_PASSWORD,
+    ownerPassword: seedEnv.data.SEED_OWNER_PASSWORD,
   });
   const password = target.mode === "remote" ? target.password : DEV_SEED_PASSWORD;
   if (target.mode === "remote") console.log(`Seeding the hosted demo database on "${target.host}" (explicit opt-in).`);
@@ -77,6 +80,7 @@ async function seed() {
 
   try {
     const passwordHash = await hashPassword(password);
+    const ownerPasswordHash = target.mode === "remote" ? await hashPassword(target.ownerPassword) : passwordHash;
     const now = Date.now();
 
     const classDefs = [
@@ -100,11 +104,24 @@ async function seed() {
     }));
 
     await db.transaction(async (tx) => {
-      // Mona: the upsert sets only her role, so existing dev DBs are promoted; password and classes stay.
+      // Owner: the upsert promotes existing dev DBs. A local seed keeps the existing password; a remote
+      // seed replaces it, so an existing owner stops sharing the members' password.
       await tx
         .insert(schema.users)
-        .values({ id: SEED_IDS.owner, email: "coach.mona@gym.local", name: "Mona Hassan", role: schema.ROLE.ADMIN, passwordHash })
-        .onConflictDoUpdate({ target: schema.users.id, set: { role: schema.ROLE.ADMIN } });
+        .values({
+          id: SEED_IDS.owner,
+          email: "coach.mona@gym.local",
+          name: "Mona Hassan",
+          role: schema.ROLE.ADMIN,
+          passwordHash: ownerPasswordHash,
+        })
+        .onConflictDoUpdate({
+          target: schema.users.id,
+          set: { role: schema.ROLE.ADMIN, ...(target.mode === "remote" && { passwordHash: ownerPasswordHash }) },
+        });
+      if (target.mode === "remote") {
+        await tx.delete(schema.sessions).where(eq(schema.sessions.userId, SEED_IDS.owner));
+      }
       await tx
         .insert(schema.users)
         .values([
@@ -112,6 +129,15 @@ async function seed() {
           { id: SEED_IDS.memberKarim, email: "karim@gym.local", name: "Karim Tarek", role: schema.ROLE.MEMBER, passwordHash },
         ])
         .onConflictDoNothing();
+      // A remote seed is also how a hosted demo password is changed: there is no password screen.
+      if (target.mode === "remote") {
+        await tx
+          .update(schema.users)
+          .set({ passwordHash })
+          .where(inArray(schema.users.id, [SEED_IDS.memberNour, SEED_IDS.memberKarim]));
+      }
+
+      if (target.mode === "local") await resetSampleMembers(tx, new Date(now));
 
       // Nour always has an active plan covering the next month; Karim intentionally has none.
       const membership = {
@@ -163,10 +189,13 @@ async function seed() {
       ]);
     });
 
-    console.log("Seeded dev data (reset to a known state): 3 users, Nour's plan, 8 classes, 4 bookings.");
+    console.log("Seeded dev data (reset to a known state): 3 login accounts, Nour's plan, 8 classes, 4 bookings.");
     console.log("Accounts: nour@gym.local (active plan), karim@gym.local (no plan), coach.mona@gym.local (owner: ADMIN + coach)");
-    if (target.mode === "local") console.log(`Local dev password for all of them: ${DEV_SEED_PASSWORD}`);
-    else console.log("Password: the SEED_PASSWORD you set (not printed). Existing accounts keep their old password.");
+    if (target.mode === "local") console.log("Sample members have no login. See scripts/seed-guard.ts for local credentials.");
+    else {
+      console.log("Passwords: SEED_PASSWORD (members) and SEED_OWNER_PASSWORD (owner), not printed.");
+      console.log("All three accounts now use these passwords.");
+    }
   } finally {
     await client.end();
   }

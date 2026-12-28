@@ -118,8 +118,9 @@ async function assertBookable(viewer: SessionUser, classId: string): Promise<voi
  * back and release the key, so the client may retry. Keys are scoped to the session user.
  *
  * Lock order is always: idempotency key -> per-user booking lock -> class row -> membership row ->
- * booking row. Only this function takes the first two, always for the viewer's own id, and no flow
- * that locks a class, membership or booking row then waits for them, so there is no cycle.
+ * booking row. Only this function (for the viewer's own id) and the demo refresh (second one only,
+ * for the seeded member) take the first two, and no flow that locks a class, membership or booking
+ * row then waits for them, so there is no cycle.
  */
 export async function bookClass(viewer: SessionUser, input: BookClassInput): Promise<Booking> {
   const requestHash = hashBookRequest(input.classId);
@@ -160,10 +161,16 @@ async function claimAndBook(viewer: SessionUser, input: BookClassInput, requestH
     });
 }
 
+/**
+ * MAX_UPCOMING_BOOKINGS is a COUNT over the member's bookings of different classes, so no class lock
+ * can protect it. This lock makes one member's bookings run one after another.
+ */
+export async function lockBookingsOf(tx: Tx, userId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`booking:${userId}`}, 0))`);
+}
+
 async function attemptBooking(tx: Tx, viewer: SessionUser, classId: string): Promise<BookingOutcome> {
-  // MAX_UPCOMING_BOOKINGS is a COUNT over the member's bookings of different classes, so the class
-  // lock below cannot protect it. This lock makes one member's bookings run one after another.
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`booking:${viewer.id}`}, 0))`);
+  await lockBookingsOf(tx, viewer.id);
 
   // Why a row lock: capacity is a COUNT over many booking rows, which no UNIQUE or CHECK constraint
   // can enforce. Locking the single class row (FOR UPDATE) serialises bookings for that class only;

@@ -1,9 +1,10 @@
 import "server-only";
-import { and, desc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, lte, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, type Tx } from "@/db";
 import { membershipEvents, memberships, ROLE, users, type Membership } from "@/db/schema";
 import { AuthError, canManageFreeze, type SessionUser } from "@/lib/auth";
+import { SEED_USER_IDS } from "@/lib/demo/seed-ids";
 import type { CreateMembershipInput } from "@/lib/validation";
 import {
   invalidateMembershipCache,
@@ -138,7 +139,13 @@ export async function freezeMembership(actor: SessionUser, membershipId: string)
     const [row] = await tx
       .update(memberships)
       .set({ status: "frozen", frozenAt: sql`now()`, frozenBy: actor.id })
-      .where(and(eq(memberships.id, membershipId), eq(memberships.status, "active")))
+      .where(
+        and(
+          eq(memberships.id, membershipId),
+          eq(memberships.status, "active"),
+          actor.id === SEED_USER_IDS.owner ? ne(memberships.userId, SEED_USER_IDS.memberNour) : undefined,
+        ),
+      )
       .returning();
     if (row) await tx.insert(membershipEvents).values({ membershipId: row.id, actorId: actor.id, action: "freeze" });
     return row;

@@ -6,6 +6,7 @@ const TEST = "postgresql://u:p@127.0.0.1:5433/gym_test";
 const NEON_HOST = "ep-demo-123456.eu-central-1.aws.neon.tech";
 const NEON = `postgresql://u:p@${NEON_HOST}/neondb?sslmode=require`;
 const STRONG = "Demo-Only-Pass-For-Tests-42";
+const OWNER = "Owner-Only-Pass-For-Tests-43";
 
 describe("db:seed guard: hosted demo opt-in", () => {
   it("refuses a hosted database without the opt-in", () => {
@@ -35,6 +36,16 @@ describe("db:seed guard: hosted demo opt-in", () => {
     ).toThrow(/SEED_PASSWORD|dev password/);
   });
 
+  it("requires a strong owner password that differs from the members' password", () => {
+    const attempt = (ownerPassword: string | undefined) => () =>
+      assertSeedTarget({ nodeEnv: "development", databaseUrl: NEON, remoteHost: NEON_HOST, password: STRONG, ownerPassword });
+    for (const weak of [undefined, "", "x".repeat(15), DEV_SEED_PASSWORD]) {
+      expect(attempt(weak)).toThrow(/SEED_OWNER_PASSWORD/);
+    }
+    expect(attempt(STRONG)).toThrow(/must differ/);
+    expect(attempt(STRONG)).toThrow(expect.objectContaining({ message: expect.not.stringContaining(STRONG) }));
+  });
+
   it("the opt-in never overrides production or the test database", () => {
     expect(() =>
       assertSeedTarget({ nodeEnv: "production", databaseUrl: NEON, remoteHost: NEON_HOST, password: STRONG }),
@@ -45,9 +56,15 @@ describe("db:seed guard: hosted demo opt-in", () => {
     ).toThrow(/test database/);
   });
 
-  it("allows a hosted database with a matching opt-in and a strong password, and never echoes it", () => {
-    const mode = assertSeedTarget({ nodeEnv: "development", databaseUrl: NEON, remoteHost: NEON_HOST, password: STRONG });
-    expect(mode).toEqual({ mode: "remote", host: NEON_HOST, password: STRONG });
+  it("allows a hosted database with a matching opt-in and two strong passwords, and never echoes them", () => {
+    const mode = assertSeedTarget({
+      nodeEnv: "development",
+      databaseUrl: NEON,
+      remoteHost: NEON_HOST,
+      password: STRONG,
+      ownerPassword: OWNER,
+    });
+    expect(mode).toEqual({ mode: "remote", host: NEON_HOST, password: STRONG, ownerPassword: OWNER });
 
     for (const attempt of [
       () => assertSeedTarget({ nodeEnv: "development", databaseUrl: NEON, remoteHost: "wrong.example", password: STRONG }),
