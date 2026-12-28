@@ -19,7 +19,7 @@
 - Vercel Production has the demo and cron variables, and both demo logins worked on the live site (2026-12-28).
 - The README lists the demo passwords as text. If a `DEMO_*_PASSWORD` value changes in Vercel, update the README too.
 - Visitors share each demo account's rate limits and activity.
-- The Promote workflow sometimes fails to enable auto-merge; then merge the develop -> main PR by hand.
+- The Promote workflow merges the develop -> main PR itself when auto-merge is refused, and only at the commit CI passed on. `main` has no required status checks in GitHub settings.
 - The comment above `DEMO_ADMIN_EMAIL` in `lib/env.ts` still says the credentials are shown on the sign-in page.
 - The deploy runbook was removed from the repo (PR #21).
 - No alert when the cron fails: check the Vercel logs for `[cron]`.
